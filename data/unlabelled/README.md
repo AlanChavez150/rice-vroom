@@ -1,6 +1,6 @@
 # Unlabelled per-drive data
 
-This folder has one CSV per drive for five public cellular drive-test datasets. All five use the same columns and units, sampled at 1 Hz. The CSVs are generated from `data/raw_data/`, which is never modified, by the scripts in `src/intake/`. Don't edit them by hand: re-running a script replaces its folder's numbered `NNNN_*.csv` files. Other files, such as this README, are left alone. The scripts refuse an `--out` folder inside `data/raw_data/`. A run that produces no drives leaves the existing files untouched.
+This folder has one CSV per drive for five public cellular drive-test datasets. All five use the same columns and units, sampled at 1 Hz. The CSVs are generated from `data/raw_data/`, which is never modified, by the scripts in `src/intake/`. Don't edit them by hand: re-running a script replaces its folder's numbered `NNNN_*.csv` files. Other files, such as this README, are left alone. The scripts refuse an `--output` folder inside `data/raw_data/`. A run that produces no drives leaves the existing files untouched.
 
 ```bash
 # from the project root; regenerates data/unlabelled/<name>/
@@ -11,7 +11,7 @@ This folder has one CSV per drive for five public cellular drive-test datasets. 
 .venv/bin/python src/intake/vienna.py
 ```
 
-Each script accepts `--raw`, `--out` and `--log-level`, and `nordicdat.py`/`vienna.py` also take `--gap-s`. Run a script with `--help` for details. Dependencies are listed in `requirements.txt`: pandas, numpy, pyarrow and coloredlogs.
+Each script accepts `-i`/`--input`, `-o`/`--output` and `--debug`, and `nordicdat.py`/`vienna.py` also take `--gap-s`. Run a script with `--help` for details. Dependencies are listed in `requirements.txt`: pandas, numpy, pyarrow and coloredlogs.
 
 ## Overview
 
@@ -44,7 +44,7 @@ Each script accepts `--raw`, `--out` and `--log-level`, and `nordicdat.py`/`vien
 
 | Column | Unit | Meaning |
 |---|---|---|
-| `timestamp` | UTC, ISO 8601, whole seconds | e.g. `2024-02-12T08:27:43Z` |
+| `timestamp` | ISO 8601, whole seconds; UTC except Berlin (local time with offset) | e.g. `2024-02-12T08:27:43Z`, Berlin `2021-06-22T09:49:00+02:00` |
 | `rat` | `4G` / `5G` | radio access technology (see below) |
 | `RSRP` | dBm | reference signal received power |
 | `RSRQ` | dB | reference signal received quality |
@@ -77,7 +77,7 @@ How the datasets get there:
 
 1. **Drives.** A drive comes from the dataset's own ID where one exists (Salzburg `trip`, Irish file, Berlin measurement × car). NordicDat and Vienna have no drive ID, so a new drive starts when logging pauses for more than 60 s or the operator changes.
 2. **Unit conversion.** Throughput is converted to Mbps. Signal metrics are already in dBm/dB.
-3. **Timestamps.** Everything is converted to UTC.
+3. **Timestamps.** Everything is converted to UTC, except Berlin, which keeps its local time (Europe/Berlin) and is written with its UTC offset.
 4. **1 Hz binning.** Timestamps are floored to the whole second, and each metric is averaged over the rows in that second, ignoring empty values. Seconds with no data are skipped: there are no filler rows and no interpolation, so gaps in a drive show up as jumps in `timestamp`. Salzburg, NordicDat and Berlin were already about 1 Hz. Irish has some doubled seconds. Vienna logs every ~0.5 s per link (LTE and NR are binned separately before their throughput is summed).
 5. **No filtering on values or length.** Rows are never dropped for missing values, and every drive is written however short; one NordicDat drive is 1 s long. Outliers are left as logged (see "Known quirks").
 6. **Rounding.** dB/dBm values are rounded to 2 decimals and Mbps to 3.
@@ -126,7 +126,7 @@ How the datasets get there:
   - Full-rate throughput tests (scenario A3, `measured_qos = datarate`): 37 drives, with a DL target of 350 Mbps and a UL target of 75 Mbps.
   - Latency tests (scenario A2, `measured_qos = delay`): **21 drives**. These carry only a fixed 400 kbps probe, which says nothing about link capacity, so both throughput columns are **empty**. Their signal metrics are kept.
 - **Missing values:** signal metrics are empty in about 5% of seconds (no modem log for that second).
-- **Time zone:** the timestamp index is Europe/Berlin and is converted to UTC.
+- **Time zone:** timestamps are kept in Berlin local time (Europe/Berlin, UTC+2 on these dates) and written with their offset, e.g. `2021-06-22T09:49:00+02:00`. They are not converted to UTC.
 
 ### `vienna/`: Vienna 4G/5G drive test (handset logs), from `src/intake/vienna.py`
 

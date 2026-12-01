@@ -1,14 +1,11 @@
-"""Salzburg (SRFG) LTE drive-test dataset -> data/unlabelled/salzburg/NNNN_<trip>.csv
+"""Salzburg (SRFG) dataset -> data/unlabelled/salzburg/NNNN_<trip>.csv
 
-Source: data/raw_data/wireless-data-set/SRFG-v1.fth (same content as SRFG-v1.csv)
+Source: data/raw_data/wireless-data-set/SRFG-v1.fth
 https://github.com/mherlich/wireless-data-set
 
-- One drive per ``trip``. The authors already joined contiguous ``file`` pieces
-  into trips.
-- LTE only, so rat = 4G.
-- ``datarate`` is the downlink rate in bit/s and becomes dl_tput in Mbps. The
-  dataset has no uplink rate, so ul_tput is empty.
-- ``time`` is UTC.
+- One drive per trip.
+- LTE only, with downlink throughput only.
+- Timestamps are already UTC.
 """
 
 import argparse
@@ -21,15 +18,15 @@ from drive_intake import LOG_FORMAT, DriveIntake
 
 
 class SalzburgIntake(DriveIntake):
-    name = "salzburg"
-    raw_subdir = "wireless-data-set"
+    def __init__(self, raw_dir=None, out_dir=None) -> None:
+        super().__init__("salzburg", "wireless-data-set", raw_dir, out_dir)
 
     def load_drives(self):
         raw = pd.read_feather(
             self.raw_dir / "SRFG-v1.fth",
             columns=["time", "trip", "rsrp", "rsrq", "sinr", "rssi", "datarate"],
         )
-        self.log.info("read %s rows from SRFG-v1.fth", f"{len(raw):,}")
+        self.log.info(f"read {len(raw):,} rows from SRFG-v1.fth")
 
         rows = pd.DataFrame(
             {
@@ -44,15 +41,22 @@ class SalzburgIntake(DriveIntake):
             }
         )
         self.log.info("ul_tput is left empty: the dataset has no uplink rate")
-        yield from rows.groupby(raw["trip"], sort=True)
+        drives = []
+        for trip, trip_rows in rows.groupby(raw["trip"], sort=True):
+            drives.append((trip, trip_rows))
+        return drives
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     SalzburgIntake.add_arguments(parser)
     args = parser.parse_args()
-    coloredlogs.install(level=args.log_level, fmt=LOG_FORMAT)
-    SalzburgIntake(args.raw, args.out).run()
+    coloredlogs.install(level="DEBUG" if args.debug else "INFO", fmt=LOG_FORMAT)
+    intake_engine = SalzburgIntake(args.input, args.output)
+    intake_engine.run()
 
 
 if __name__ == "__main__":

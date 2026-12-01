@@ -1,40 +1,13 @@
-"""Vienna 4G/5G drive-test dataset (handset logs) -> data/unlabelled/vienna/NNNN_op<X>_<start>.csv
+"""Vienna 4G/5G dataset (phone logs) -> data/unlabelled/vienna/NNNN_op<X>_<start>.csv
 
-Source: data/raw_data/Vienna-full-4G-5G-dataset-main/phone/phone_data_lte.parquet and phone_data_5g.parquet
+Source: data/raw_data/Vienna-full-4G-5G-dataset-main/phone/phone_data_{lte,5g}.parquet
 https://doi.org/10.5281/zenodo.18322065
 
-Vienna was logged with Nemo Outdoor, which records the two radio legs of a
-5G-NSA connection separately and at the same timestamps: the LTE anchor
-(phone_data_lte) and the NR leg (phone_data_5g, operator A only). Each 5G-NSA
-second is treated as one 5G link, giving one row per second like every other
-dataset:
-
-- rat = 5G for seconds that have an NR serving-beam row, otherwise 4G.
-- RSRP/RSRQ/SINR/RSSI are always the LTE-anchor values. NR signal values are
-  not used: dB values cannot be added, and the other datasets also report
-  anchor values on 5G rows.
-- dl_tput / ul_tput on 5G seconds = LTE-leg + NR-leg throughput, each leg
-  averaged over the second first. If one leg's throughput is missing in that
-  second, the other leg's throughput is used on its own; the total is empty
-  only when both legs are missing.
-- The rare seconds with an NR row but no LTE row are kept the same way: rat is
-  5G, throughput is the NR leg's, and the signal columns are empty because the
-  LTE anchor was not logged in that second.
-
-Drives
-- The dataset has no drive ID. Operators A, B and C were logged by phones
-  running in parallel, so rows are split by operator, and a new drive starts
-  when an operator's LTE logging pauses for more than --gap-s seconds
-  (default 60). Rows with no operator are dropped.
-- Drives where two phones of the same operator were logged interleaved (more
-  than --max-rows-per-slot LTE rows per 0.5 s logging slot, where a single
-  phone gives ~1) are dropped, because the phones cannot be separated reliably.
-  This affects two overnight operator-A drives.
-- NR serving-beam rows (detected-beam rows are ignored) are assigned to the
-  kept drive of the same operator whose LTE time span contains them. The rest
-  are dropped.
-
-Throughput is already in Mbps, and times are already UTC.
+- The LTE and NR legs of a 5G connection are logged in separate files and are merged into one row per second.
+- A second is 5G if it has an NR row. Signal metrics come from LTE, and throughput is the sum of both legs.
+- There is no drive ID. Rows are split by operator, and a new drive starts after a pause of more than --gap-s seconds.
+- Drives where two phones of the same operator were logged at the same time are dropped.
+- Throughput is already in Mbps and timestamps are already UTC.
 """
 
 import argparse
@@ -50,11 +23,8 @@ RENAME = dict(zip(SRC_COLS, ["RSRP", "RSRQ", "SINR", "RSSI", "dl_tput", "ul_tput
 
 
 class ViennaIntake(DriveIntake):
-    name = "vienna"
-    raw_subdir = "Vienna-full-4G-5G-dataset-main"
-
-    def __init__(self, raw_dir, out_dir, gap_s: float = 60, max_rows_per_slot: float = 1.3) -> None:
-        super().__init__(raw_dir, out_dir)
+    def __init__(self, raw_dir=None, out_dir=None, gap_s: float = 60, max_rows_per_slot: float = 1.3) -> None:
+        super().__init__("vienna", "Vienna-full-4G-5G-dataset-main", raw_dir, out_dir)
         self.gap_s = gap_s
         self.max_rows_per_slot = max_rows_per_slot
         # Totals across drives, reported at the end of run().
@@ -64,23 +34,20 @@ class ViennaIntake(DriveIntake):
 
     def run(self):
         paths = super().run()
-        self.log.info(
-            "%s seconds are 5G-NSA (throughput = LTE leg + NR leg); %d of them use one leg's throughput "
-            "because the other leg's was missing; %d of them have no LTE row (signal empty, NR-leg throughput)",
-            f"{self.nsa_seconds:,}",
-            self.one_leg_seconds,
-            self.nr_only_seconds,
-        )
+        self.log.info(f"{self.nsa_seconds:,} seconds are 5G-NSA (throughput = LTE leg + NR leg)")
+        self.log.info(f"{self.one_leg_seconds} 5G-NSA seconds use one leg's throughput (the other leg's is missing)")
+        self.log.info(f"{self.nr_only_seconds} 5G-NSA seconds have no LTE row (signal empty, NR-leg throughput)")
         return paths
 
     def load_layer(self, filename, rat, extra=()):
-        """Read one phone file, mapped to output columns, with tz-aware UTC timestamps."""
+        """Read one phone file and rename its columns to the output names."""
         rows = pd.read_parquet(self.raw_dir / "phone" / filename, columns=["time", "operator", *extra, *SRC_COLS])
         rows = rows.rename(columns=RENAME)
         rows["timestamp"] = self.to_utc(rows.pop("time"))
         rows["rat"] = rat
         n_no_operator = int(rows["operator"].isna().sum())
-        self.log.info("read %s rows from %s (%d with no operator, dropped)", f"{len(rows):,}", filename, n_no_operator)
+        self.log.info(f"read {len(rows):,} rows from {filename}")
+        self.log.info(f"dropping {n_no_operator} rows with no operator from {filename}")
         return rows.dropna(subset=["operator"])
 
     def load_drives(self):
@@ -90,8 +57,9 @@ class ViennaIntake(DriveIntake):
 
         nr = self.load_layer("phone_data_5g.parquet", "5G", extra=["beam_type"])
         nr = nr[nr["beam_type"].eq("Serving beam")].drop(columns="beam_type")
-        self.log.info("using %s NR serving-beam rows", f"{len(nr):,}")
+        self.log.info(f"using {len(nr):,} NR serving-beam rows")
 
+        drives = []
         nr_used = 0
         for _, lte_rows in lte.groupby(lte_drive, sort=True):
             operator = lte_rows["operator"].iloc[0]
@@ -102,30 +70,20 @@ class ViennaIntake(DriveIntake):
             n_slots = (end - start).total_seconds() / LOG_PERIOD_S + 1
             rows_per_slot = len(lte_rows) / n_slots
             if rows_per_slot > self.max_rows_per_slot:
-                self.log.info(
-                    "dropping %s: %s LTE rows, %.2f rows per 0.5 s slot (two interleaved phones)",
-                    drive_name,
-                    f"{len(lte_rows):,}",
-                    rows_per_slot,
-                )
+                self.log.info(f"dropping {drive_name}: two phones were logged interleaved")
+                self.log.info(f"{drive_name}: {len(lte_rows):,} LTE rows, {rows_per_slot:.2f} rows per 0.5 s slot")
                 continue
 
             nr_rows = nr[nr["operator"].eq(operator) & nr["timestamp"].between(start, end)]
             nr_used += len(nr_rows)
-            yield drive_name, pd.concat([lte_rows, nr_rows], ignore_index=True)
+            drives.append((drive_name, pd.concat([lte_rows, nr_rows], ignore_index=True)))
 
-        self.log.info(
-            "%s of %s NR rows fall inside kept drives; the rest fall in dropped drives or outside every drive",
-            f"{nr_used:,}",
-            f"{len(nr):,}",
-        )
+        self.log.info(f"{nr_used:,} of {len(nr):,} NR rows fall inside kept drives")
+        self.log.info(f"{len(nr) - nr_used:,} NR rows fall in dropped drives or outside every drive")
+        return drives
 
     def bin_1hz(self, rows):
-        """Bin the LTE and NR legs to 1 Hz separately, then merge them into one row per second.
-
-        Signal values come from the LTE leg only. Every second with an NR row is
-        5G, and its throughput is the sum of the legs whose throughput is present.
-        """
+        """Bin the LTE and NR legs separately, then merge them into one row per second."""
         lte = super().bin_1hz(rows[rows["rat"].eq("4G")]).set_index("timestamp")
         nr_rows = rows[rows["rat"].eq("5G")]
         if nr_rows.empty:
@@ -151,18 +109,27 @@ class ViennaIntake(DriveIntake):
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     ViennaIntake.add_arguments(parser)
-    parser.add_argument("--gap-s", type=float, default=60, help="pause that starts a new drive, in s (default: %(default)s)")
+    parser.add_argument(
+        "--gap-s",
+        type=float,
+        default=60,
+        help="pause that starts a new drive, in s (default: %(default)s)"
+    )
     parser.add_argument(
         "--max-rows-per-slot",
         type=float,
         default=1.3,
-        help="drop drives with more LTE rows per 0.5 s slot than this (default: %(default)s)",
+        help="drop drives with more LTE rows per 0.5 s slot than this (default: %(default)s)"
     )
     args = parser.parse_args()
-    coloredlogs.install(level=args.log_level, fmt=LOG_FORMAT)
-    ViennaIntake(args.raw, args.out, gap_s=args.gap_s, max_rows_per_slot=args.max_rows_per_slot).run()
+    coloredlogs.install(level="DEBUG" if args.debug else "INFO", fmt=LOG_FORMAT)
+    intake_engine = ViennaIntake(args.input, args.output, gap_s=args.gap_s, max_rows_per_slot=args.max_rows_per_slot)
+    intake_engine.run()
 
 
 if __name__ == "__main__":

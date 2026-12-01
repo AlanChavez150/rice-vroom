@@ -1,20 +1,12 @@
 """Irish 5G production dataset (Cork) -> data/unlabelled/irish/NNNN_<app>_<start>.csv
 
-Source: data/raw_data/5Gdataset/5G-production-dataset/{Download,Netflix,Amazon_Prime}/Driving/**.csv
-(``extracted/5G-production-dataset`` is an identical copy and is not read).
+Source: data/raw_data/5Gdataset/5G-production-dataset/{Download,Netflix,Amazon_Prime}/Driving/
 https://github.com/uccmisl/5Gdataset
 
-- One drive per Driving trace file. Static traces are skipped, and so is any
-  trace with no LTE/5G rows.
-- Only NetworkMode LTE (rat 4G) and 5G (rat 5G, NSA) rows are kept; 3G/2G rows
-  are dropped. On 5G rows the signal metrics are the LTE-anchor values.
-- SNR becomes SINR. In the source, "-" means missing.
-- DL_bitrate / UL_bitrate are kbps and become Mbps.
-- When the app is idle (State == "I"), dl_tput and ul_tput are left empty,
-  because a buffered video player that is not downloading says nothing about
-  the link. This is applied before 1 Hz binning, so a second averages only its
-  non-idle rows.
-- Timestamps are Irish local time (Europe/Dublin) and are converted to UTC.
+- One drive per Driving trace file. Static traces are not used.
+- Only LTE and 5G rows are kept.
+- Throughput is left empty while the app is idle.
+- Timestamps are converted from Irish local time to UTC.
 """
 
 import argparse
@@ -30,27 +22,29 @@ RAT = {"LTE": "4G", "5G": "5G"}
 
 
 class IrishIntake(DriveIntake):
-    name = "irish"
-    raw_subdir = "5Gdataset"
+    def __init__(self, raw_dir=None, out_dir=None) -> None:
+        super().__init__("irish", "5Gdataset", raw_dir, out_dir)
 
     def load_drives(self):
         root = self.raw_dir / "5G-production-dataset"
         files = sorted(root.glob("*/Driving/**/*.csv"))
         if not files:
             raise FileNotFoundError(f"no Driving traces found under {root}")
-        self.log.info("found %d Driving trace files", len(files))
+        self.log.info(f"found {len(files)} Driving trace files")
 
+        drives = []
         idle_rows = 0
         for path in files:
             rows, n_idle = self.load_trace(path)
             if rows.empty:
-                self.log.info("skipping %s: no LTE/5G rows", path.relative_to(root))
+                self.log.info(f"skipping {path.relative_to(root)}: no LTE/5G rows")
                 continue
             idle_rows += n_idle
             app = APPS[path.relative_to(root).parts[0]]
             start = datetime.strptime(path.stem, "B_%Y.%m.%d_%H.%M.%S")
-            yield f"{app}_{self.drive_time(start)}", rows
-        self.log.info("throughput left empty on %s idle (State=I) rows", f"{idle_rows:,}")
+            drives.append((f"{app}_{self.drive_time(start)}", rows))
+        self.log.info(f"throughput left empty on {idle_rows:,} idle (State=I) rows")
+        return drives
 
     def load_trace(self, path):
         """Return one trace's LTE/5G rows in output units and its idle-row count."""
@@ -74,11 +68,15 @@ class IrishIntake(DriveIntake):
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     IrishIntake.add_arguments(parser)
     args = parser.parse_args()
-    coloredlogs.install(level=args.log_level, fmt=LOG_FORMAT)
-    IrishIntake(args.raw, args.out).run()
+    coloredlogs.install(level="DEBUG" if args.debug else "INFO", fmt=LOG_FORMAT)
+    intake_engine = IrishIntake(args.input, args.output)
+    intake_engine.run()
 
 
 if __name__ == "__main__":
