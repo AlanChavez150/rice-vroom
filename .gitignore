@@ -1,0 +1,17 @@
+# Virtual environment
+.venv/
+
+# Raw datasets (large, downloadable): keep only the README
+data/raw_data/*
+!data/raw_data/README.md
+
+# Python
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+
+# OS / editor
+.DS_Store
+._*
+.vscode/
+.idea/
