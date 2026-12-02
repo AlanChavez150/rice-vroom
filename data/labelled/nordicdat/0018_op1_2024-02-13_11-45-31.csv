@@ -1,0 +1,2 @@
+timestamp,rat,RSRP,RSRQ,SINR,RSSI,dl_tput,ul_tput,stream_720p,stream_1080p,stream_4k,call_720p,call_1080p,call_4k,pilot_720p,pilot_1080p,pilot_4k
+2024-02-13T11:45:31Z,5G,-111.0,-13.0,1.0,-81.0,191.488,5.401,,,,,,,,,

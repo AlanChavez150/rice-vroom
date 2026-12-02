@@ -1,0 +1,41 @@
+{
+  "before_s": 60,
+  "after_s": 20,
+  "buffer_s": 3,
+  "fill_s": 2,
+  "min_good": 1.0,
+  "ul_fraction": 0.2,
+  "apps": {
+    "stream": {
+      "links": [
+        "dl_tput"
+      ],
+      "mbps": {
+        "720p": 2.5,
+        "1080p": 5.0,
+        "4k": 20.0
+      }
+    },
+    "call": {
+      "links": [
+        "dl_tput",
+        "ul_tput"
+      ],
+      "mbps": {
+        "720p": 1.2,
+        "1080p": 3.8,
+        "4k": 14.0
+      }
+    },
+    "pilot": {
+      "links": [
+        "ul_tput"
+      ],
+      "mbps": {
+        "720p": 2.5,
+        "1080p": 5.0,
+        "4k": 20.0
+      }
+    }
+  }
+}
