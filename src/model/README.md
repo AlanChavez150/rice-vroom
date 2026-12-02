@@ -1,0 +1,135 @@
+# Models
+
+This folder trains and tests the models that predict, from the last 40 seconds of radio measurements (RSRP, RSRQ, SINR, RSSI), the probability that each of the 9 application-resolution labels in `data/labelled/` is 1: whether the link will support video streaming, video calling or remote piloting at 720p, 1080p or 4K for the next 20 seconds. There are two networks, a 1D CNN and a GRU, and three baselines. Everything reads `data/labelled/`, which `src/label/label_engine.py` writes; nothing here changes it.
+
+```bash
+# from the project root, once
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+
+# train, test and plot the two networks (a few minutes each; uses CUDA or Apple MPS if there is one)
+.venv/bin/python src/model/train.py -m gru -o runs/gru --track-test
+.venv/bin/python src/model/train.py -m cnn -o runs/cnn --track-test
+.venv/bin/python src/model/test.py runs/gru runs/cnn
+.venv/bin/python src/model/plot_history.py runs/gru runs/cnn -o runs/loss_curves.png
+
+# tests on small synthetic drives (about a minute)
+.venv/bin/python -m pytest tests
+```
+
+Trained models, logs and plots go to `runs/`, which git ignores. Run any script with `--help` for all its options.
+
+## Files
+
+| File | What it does |
+|---|---|
+| `schema.py` | feature and label column names, datasets, test split settings |
+| `dataset.py` | labelled CSVs -> train/validation/test drives -> input windows; run it to print label statistics |
+| `models.py` | `CNN1D`, `GRUNet` and the logistic regression baseline `LogReg` |
+| `baselines.py` | XGBoost and the persistence baseline |
+| `engine.py` | loss, training epoch, prediction, checkpoints |
+| `metrics.py` | AUROC, Brier score, precision, calibration error, reliability diagrams |
+| `train.py` | trains one model (`-m cnn`, `gru`, `logreg`, `xgb` or `persist`) |
+| `test.py` | tests one or more trained models and prints them side by side |
+| `plot_history.py` | train, validation and test loss per epoch |
+| `experiments.py` | the experiments of the report, with several seeds each |
+
+## How the data is used
+
+- **Datasets.** Training and testing default to **Salzburg and Berlin**. They are the only datasets that pushed the link to capacity, so their labels describe the link; in the other three, low throughput often means light traffic (see "Caveats" in `data/labelled/README.md`). Training on all five makes the Salzburg + Berlin results worse. Use `--datasets` to change this.
+- **Unreliable labels.** Call and pilot labels of Irish and Vienna are read as unknown (`UNRELIABLE_LABELS` in `schema.py`), because the labelling README shows they are 0 for reasons unrelated to the radio link.
+- **Test drives.** `data/labelled/` has no train/test split, so `dataset.py` takes a fixed 20% of each dataset's seconds as test drives (`TEST_FRACTION`, `TEST_SPLIT_SEED`). Drives that were logged at the same time (Berlin's cars, Vienna's phones) are kept together. Every run, and every relabelling of the same drives, gets the same test drives.
+- **Validation drives** are 15% of the remaining drives, held out the same way. They choose the saved epoch and lower the learning rate. Test drives are never used to choose anything.
+- **Windows.** Each drive is put on a 1 Hz grid. The window ending at second *t* is paired with the labels of row *t*. Missing values are 0 after scaling, with one extra input channel per feature saying whether it was measured. A second is used only if it has 60 s of history (`--warmup`), so models with different windows see the same seconds.
+- **Unknown labels** (empty cells) are left out of the loss and of every metric.
+
+## Models
+
+| `-m` | Model |
+|---|---|
+| `gru` | 2-layer GRU, 96 units; classifies its last hidden state |
+| `cnn` | 4 blocks of Conv1d (32-64-128-128 filters, kernel 5) -> BatchNorm -> ReLU -> MaxPool; average, max and last step pooled |
+| `logreg` | logistic regression on the flattened window |
+| `xgb` | one XGBoost classifier per label, on the flattened window |
+| `persist` | "the next 20 s will be like the last 20 s": the label computed on the window's own last 20 s, turned into a probability on the training drives. It uses past throughput. |
+
+The defaults of `train.py` are the settings that a random search over 16 settings per network chose by validation loss (`experiments.py tune`; the ones that differ per model are in `TUNED` in `train.py`). The main options:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `-i`/`--input` | `data/labelled/` | labelled data folder |
+| `-o`/`--output` | `runs/<model>_<date>/` | run folder |
+| `--datasets` | `salzburg berlin` | datasets to train on |
+| `--features` | `radio` | `radio`, or `radio+dl` to add past downlink throughput |
+| `--window` | 40 | seconds the model sees |
+| `--input-noise` | 0.3 GRU, 0.15 CNN | std of Gaussian noise added to the scaled inputs while training |
+| `--lr` | 1e-3 GRU, 3e-4 CNN | learning rate (AdamW; halved when validation stalls) |
+| `--dropout` | 0.5 GRU, 0.3 CNN | |
+| `--batch-size` | 512 | |
+| `--epochs`, `--patience` | 40, 8 | training stops after `patience` epochs without a better validation loss |
+| `--nested` | off | force P(720p) ≥ P(1080p) ≥ P(4K), as in the labels |
+| `--init` | | start from the weights of another run (fine-tuning) |
+| `--track-test` | off | also record the test loss of every epoch, for `plot_history.py` |
+| `--seed` | 1000 | weights, batch order, augmentation |
+
+A run folder holds `best.pt` (the weights with the lowest validation loss and everything needed to rebuild the model), `config.json`, `history.csv` (one row per epoch), `summary.json` and TensorBoard logs (`.venv/bin/tensorboard --logdir runs`). `test.py` adds `test_metrics.csv` (per label, for all test drives and per dataset), `test_predictions.npz` and `test_reliability.png`.
+
+## Experiments
+
+```bash
+.venv/bin/python src/model/experiments.py compare     # networks against the baselines, with and without past throughput
+.venv/bin/python src/model/experiments.py datasets    # which datasets to train on; pre-training on all five
+.venv/bin/python src/model/experiments.py procedure   # batch size, window stride, nested outputs
+.venv/bin/python src/model/experiments.py lookahead   # labels covering 5, 10 or 20 s (relabels into runs/labels/)
+.venv/bin/python src/model/experiments.py tune        # the random search the defaults came from
+```
+
+Each setting runs with seeds 1 and 2 (`--seeds`) and is tested on the Salzburg + Berlin test drives. Runs are kept in `runs/experiments/runs/` and reused, so an interrupted experiment resumes with the same command. Each experiment writes `runs/experiments/<experiment>.csv` and prints the mean over seeds. Add `--dry-run` to list the runs first.
+
+## Metrics
+
+Each model outputs a probability for each of the 9 labels. They are scored on the test drives, label by label, and averaged over the labels:
+
+| Metric | Question it answers | Range |
+|---|---|---|
+| **AUROC** | Does the model rank the good moments above the bad ones? It is the chance that a random second where the link *was* good gets a higher probability than a random second where it wasn't. | 0.5 = coin flip, 1 = perfect |
+| **Brier score** | How close are the probabilities to what happened? The mean of (probability − outcome)², where the outcome is 1 or 0. | 0 = perfect, lower is better |
+| **Brier skill** | How much better than always predicting the usual rate (e.g. "4K streaming works 70% of the time")? | 0 = no better, 1 = perfect |
+| **Precision** | When the model says "supported" (probability ≥ 0.5), how often is it right? | 0 to 1 |
+| **Calibration error** | When the model says 70%, is it right about 70% of the time? `test_reliability.png` shows this per label. | 0 = perfectly calibrated |
+
+AUROC and the Brier score are the two to look at: AUROC says whether the model can tell good from bad moments, the Brier score whether its probabilities can be trusted.
+
+## Results
+
+Trained on Salzburg + Berlin, tested on their test drives, 20 s look-ahead; mean of seeds 1 and 2 (they differ by less than 0.01 AUROC). From `experiments.py compare`.
+
+| Model | Inputs | AUROC | Brier skill | AUROC Salzburg | AUROC Berlin |
+|---|---|---|---|---|---|
+| Persistence | past throughput | 0.721 | 0.18 | 0.619 | 0.732 |
+| Logistic regression | radio | 0.831 | 0.25 | 0.778 | 0.812 |
+| XGBoost | radio | 0.902 | 0.42 | 0.856 | 0.839 |
+| 1D CNN | radio | 0.913 | 0.44 | 0.881 | 0.815 |
+| **GRU** | radio | **0.917** | **0.44** | **0.896** | **0.840** |
+| XGBoost | radio + past DL throughput | 0.945 | 0.54 | 0.938 | 0.906 |
+| 1D CNN | radio + past DL throughput | 0.946 | 0.54 | 0.935 | 0.887 |
+| **GRU** | radio + past DL throughput | **0.947** | **0.54** | 0.935 | 0.900 |
+
+- **Radio measurements alone predict the link well.** The GRU ranks a good second above a bad one 92% of the time. The CNN is close behind; both beat XGBoost and clearly beat logistic regression, so the task needs a non-linear model.
+- **Recent throughput alone predicts it poorly.** "The next 20 s will be like the last 20 s" reaches only 0.721.
+- **Adding past throughput helps every model (+0.03 AUROC) but removes the networks' lead.** With it, XGBoost is as good as the GRU, and slightly better on Berlin.
+- **Berlin is harder than Salzburg.** Its AUROC is lower, and every model's Brier skill there is only about 0.15, so the probabilities for Berlin are barely better than its usual rate. Berlin has 50 training drives against Salzburg's 403.
+- **Learning curves.** The GRU's validation and test loss fall together and flatten after about 13 epochs. The CNN starts to overfit after about 6 epochs; early stopping keeps that epoch.
+
+Still running, to be added here:
+
+- `procedure`: batch size 128 / 512 / 2048, window stride 1 / 2 / 5, nested outputs.
+- `datasets`: training on Salzburg only, Berlin only and all five, and pre-training on all five then fine-tuning on Salzburg + Berlin. An earlier run with the same settings found that models transfer poorly between the two cities (about 0.10–0.15 lower AUROC on the city they were not trained on), and that training on all five lowers the Salzburg AUROC from 0.896 to 0.868.
+- `lookahead`: an earlier single-seed run gave GRU AUROC 0.904 / 0.918 / 0.929 for labels covering 20 / 10 / 5 s; shorter look-aheads are easier to predict.
+
+## Design choices
+
+- **Plain cross-entropy without class weights.** Weighting the classes would distort the probabilities that the Brier score evaluates.
+- **Input noise** is what keeps the networks from memorising the training drives. Neighbouring windows overlap by 39 of 40 seconds, so the training set holds far fewer independent examples than windows; without noise, validation loss starts rising after a few epochs.
+- **RSSI masking:** 30% of training windows have RSSI hidden (`--rssi-mask`), because some datasets don't log it.
+- **`radio+dl`, not both throughputs**: where `ul_tput` was not measured, the labelled files fill it with 0.2 × `dl_tput`, which is the labelling rule itself.
