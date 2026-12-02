@@ -121,11 +121,48 @@ Trained on Salzburg + Berlin, tested on their test drives, 20 s look-ahead; mean
 - **Berlin is harder than Salzburg.** Its AUROC is lower, and every model's Brier skill there is only about 0.15, so the probabilities for Berlin are barely better than its usual rate. Berlin has 50 training drives against Salzburg's 403.
 - **Learning curves.** The GRU's validation and test loss fall together and flatten after about 13 epochs. The CNN starts to overfit after about 6 epochs; early stopping keeps that epoch.
 
-Still running, to be added here:
+### Which data to train on
 
-- `procedure`: batch size 128 / 512 / 2048, window stride 1 / 2 / 5, nested outputs.
-- `datasets`: training on Salzburg only, Berlin only and all five, and pre-training on all five then fine-tuning on Salzburg + Berlin. An earlier run with the same settings found that models transfer poorly between the two cities (about 0.10–0.15 lower AUROC on the city they were not trained on), and that training on all five lowers the Salzburg AUROC from 0.896 to 0.868.
-- `lookahead`: an earlier single-seed run gave GRU AUROC 0.904 / 0.918 / 0.929 for labels covering 20 / 10 / 5 s; shorter look-aheads are easier to predict.
+Always tested on the Salzburg + Berlin test drives (`experiments.py datasets`). Test AUROC:
+
+| Trained on | GRU, Salzburg | GRU, Berlin | CNN, Salzburg | CNN, Berlin |
+|---|---|---|---|---|
+| Salzburg only | **0.908** | 0.754 | 0.873 | 0.715 |
+| Berlin only | 0.735 | **0.852** | 0.719 | **0.827** |
+| Salzburg + Berlin (default) | 0.896 | 0.840 | **0.881** | 0.815 |
+| All five datasets | 0.868 | 0.843 | 0.847 | 0.836 |
+| All five, then fine-tuned on Salzburg + Berlin | 0.894 | 0.841 | 0.875 | 0.819 |
+
+- **Models do not transfer between the two cities**: a model trained on one loses 0.10–0.15 AUROC on the other.
+- **Training on both cities** costs about 0.01 against a model of each city's own, and gives one model that works on both.
+- **Adding the other three datasets hurts Salzburg** (0.896 → 0.868 for the GRU), because their labels follow the traffic rather than the link.
+- **Pre-training on all five and fine-tuning** ends where training on Salzburg + Berlin alone does: the other datasets teach nothing that carries over.
+
+### How the networks are trained
+
+`experiments.py procedure`. Test AUROC on Salzburg + Berlin:
+
+| Setting | GRU | CNN |
+|---|---|---|
+| Default (batch 512, every window, independent outputs) | 0.917 | 0.913 |
+| Batch 128 / 2048 | 0.917 / 0.915 | 0.912 / 0.914 |
+| Every 2nd / every 5th window | 0.918 / 0.918 | 0.910 / 0.910 |
+| Nested outputs (`--nested`) | 0.915 | 0.915 |
+
+None of these changes the result by more than 0.003, about the difference between two seeds, so the defaults stay. Batch size does not matter. Neighbouring windows overlap by 39 of 40 seconds, yet dropping half or four fifths of them does not hurt: the overlap neither causes the gap between train and test loss nor fixes it. Every 2nd window (`--stride 2`) reached the GRU's result in about half the training time (3 min instead of 5–7), so it suits quick experiments. Nested outputs help the CNN and not the GRU.
+
+### How far ahead the labels look
+
+`experiments.py lookahead` relabels the drives with `label_engine.py --after-s 5` and `--after-s 10` (into `runs/labels/`, the same test drives) and trains on each. Test AUROC (Brier skill):
+
+| Look-ahead | GRU | CNN | Persistence |
+|---|---|---|---|
+| 5 s | **0.934** (0.48) | 0.931 (0.47) | 0.812 (0.43) |
+| 10 s | **0.927** (0.47) | 0.925 (0.47) | 0.763 (0.27) |
+| 20 s (default) | **0.917** (0.44) | 0.913 (0.44) | 0.721 (0.18) |
+
+- **Shorter look-aheads are easier to predict**, because fewer unseen events fit in the next 5 s than in the next 20 s. Part of the AUROC gain comes from the labels themselves: a shorter stretch is more often good (e.g. 72% → 89% of `stream_4k` labels), and the Brier skill, which accounts for that, rises less (0.44 → 0.48).
+- **The networks' lead over persistence grows with the look-ahead.** At 5 s the last seconds' throughput is a fair guess (Brier skill 0.43 against the GRU's 0.48); at 20 s it is not (0.18 against 0.44). Radio measurements are most useful when predicting further ahead.
 
 ## Design choices
 
