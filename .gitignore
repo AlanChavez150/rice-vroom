@@ -15,3 +15,7 @@ __pycache__/
 ._*
 .vscode/
 .idea/
+
+# Trained models and logs
+runs/
+.pytest_cache/
