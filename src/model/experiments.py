@@ -5,6 +5,7 @@ said otherwise.
     python src/model/experiments.py inputs       input ablation: each radio indicator left out, throughput alone
     python src/model/experiments.py datasets     which datasets to train on, and pre-training on all five
     python src/model/experiments.py generalize   train on each dataset, all five, and all but one; test on each
+    python src/model/experiments.py windows      how many seconds of history the models see (5 to 60 s)
     python src/model/experiments.py procedure    batch size, window stride, nested outputs
     python src/model/experiments.py lookahead    labels that cover 5, 10 or 20 s (relabels into runs/labels/)
     python src/model/experiments.py tune         random search over SPACE (the defaults of train.py came from it)
@@ -40,6 +41,7 @@ TRAIN_SETS = {
     "all": DATASETS,
 }
 LOOK_AHEADS = [5, 10]  # 20 s is data/labelled/ itself
+WINDOWS = [5, 10, 20, 30, 40, 60]  # 40 s is the default
 SPACE = {
     "cnn": {
         "--filters": ["16 32 64", "32 64 128", "64 128", "32 64 128 128", "64 128 256"],
@@ -70,6 +72,7 @@ class Job:
     model: str
     argv: list[str] = field(default_factory=list)
     test_on: list[str] = field(default_factory=lambda: MAIN_DATASETS)
+    prefix: str = "test"  # test.py's file names; a run shared by experiments keeps one set per test set
 
 
 # ---------------------------------------------------------------- experiments
@@ -101,7 +104,7 @@ def generalize(args: argparse.Namespace) -> list[Job]:
     for model in NETWORKS:
         for name, train_on in sets.items():
             job_name = model if name == "salzburg+berlin" else f"{model}_{name}"
-            jobs.append(Job(job_name, model, ["--datasets", *train_on], test_on=DATASETS))
+            jobs.append(Job(job_name, model, ["--datasets", *train_on], test_on=DATASETS, prefix="test_all"))
     return jobs
 
 
@@ -112,6 +115,15 @@ def datasets(args: argparse.Namespace) -> list[Job]:
         # Pre-train on all five datasets, then fine-tune on Salzburg + Berlin at a third of the learning rate.
         lr = str(TUNED[model]["lr"] / 3)
         jobs.append(Job(f"{model}_all_then_main", model, ["--init", f"{{{model}_all}}", "--lr", lr]))
+    return jobs
+
+
+def windows(args: argparse.Namespace) -> list[Job]:
+    """Observation windows of 5 to 60 s. The warmup stays 60 s, so every window is tested on the same seconds."""
+    jobs = []
+    for model in NETWORKS:
+        jobs += [Job(model if window == 40 else f"{model}_window{window}", model, ["--window", str(window)])
+                 for window in WINDOWS]
     return jobs
 
 
@@ -163,6 +175,7 @@ EXPERIMENTS = {
     "inputs": inputs,
     "datasets": datasets,
     "generalize": generalize,
+    "windows": windows,
     "procedure": procedure,
     "lookahead": lookahead,
     "tune": tune,
@@ -184,7 +197,8 @@ class Runner:
         data = argv[argv.index("-i"): argv.index("-i") + 2] if "-i" in argv else []
         train = [sys.executable, str(SRC / "train.py"), "-m", job.model, *argv, "--seed", str(seed), "--track-test",
                  "-o", str(run_dir)]
-        test = [sys.executable, str(SRC / "test.py"), str(run_dir), *data, "--datasets", *job.test_on]
+        test = [sys.executable, str(SRC / "test.py"), str(run_dir), *data, "--datasets", *job.test_on,
+                "--prefix", job.prefix]
         if self.args.dry_run:
             print(" ".join(train))
             return None
@@ -194,7 +208,7 @@ class Runner:
             shutil.rmtree(run_dir, ignore_errors=True)
             run_dir.mkdir(parents=True)
             commands.append(train)
-        if not self.tested_on(run_dir, job.test_on):  # e.g. a run shared with an experiment that tests on fewer
+        if not (run_dir / f"{job.prefix}_metrics.csv").exists():
             commands.append(test)
         with open(run_dir.with_suffix(".log"), "a") as log:
             for command in commands:
@@ -203,22 +217,13 @@ class Runner:
                     return None
         return self.results(job, seed, run_dir)
 
-    @staticmethod
-    def tested_on(run_dir: Path, datasets: list[str]) -> bool:
-        """Whether test_metrics.csv covers these datasets (a dataset without test windows is never listed)."""
-        if not (run_dir / "test_metrics.csv").exists():
-            return False
-        record = run_dir / "test_datasets.json"  # written by test.py; older runs were tested on Salzburg + Berlin
-        tested = json.loads(record.read_text()) if record.exists() else MAIN_DATASETS
-        return set(datasets) <= set(tested)
-
     def results(self, job: Job, seed: int, run_dir: Path) -> dict:
         summary = json.loads((run_dir / "summary.json").read_text())
         row = {"name": job.name, "model": job.model, "seed": seed, "val_loss": summary["best_val_loss"]}
         if (run_dir / "history.csv").exists():
             best = pd.read_csv(run_dir / "history.csv").iloc[summary["best_epoch"] - 1]
             row.update(best_epoch=summary["best_epoch"], test_loss=best.get("test_loss"))
-        metrics = pd.read_csv(run_dir / "test_metrics.csv")
+        metrics = pd.read_csv(run_dir / f"{job.prefix}_metrics.csv")
         for _, macro in metrics[metrics["output"] == "macro"].iterrows():
             prefix = "test" if macro["dataset"] == "all" else macro["dataset"]
             row.update({f"{prefix}_{metric}": macro[metric] for metric in ("auroc", "brier", "brier_skill")})

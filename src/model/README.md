@@ -83,6 +83,7 @@ A run folder holds `best.pt` (the weights with the lowest validation loss and ev
 .venv/bin/python src/model/experiments.py inputs      # input ablation: each radio indicator left out, throughput alone
 .venv/bin/python src/model/experiments.py datasets    # which datasets to train on; pre-training on all five
 .venv/bin/python src/model/experiments.py generalize  # train on each dataset, all five, all but one; test on every dataset
+.venv/bin/python src/model/experiments.py windows     # how many seconds of history the models see
 .venv/bin/python src/model/experiments.py procedure   # batch size, window stride, nested outputs
 .venv/bin/python src/model/experiments.py lookahead   # labels covering 5, 10 or 20 s (relabels into runs/labels/)
 .venv/bin/python src/model/experiments.py tune        # the random search the defaults came from
@@ -131,6 +132,26 @@ Trained on Salzburg + Berlin, tested on their test drives, 20 s look-ahead; mean
 - **Adding past throughput helps every model (+0.03 AUROC) but removes the networks' lead.** With it, XGBoost is as good as the GRU.
 - **Berlin is harder than Salzburg.** Its AUROC is lower, and every model's Brier skill there is only about 0.15, so the probabilities for Berlin are barely better than its usual rate. Berlin has 50 training drives against Salzburg's 403.
 - **Learning curves.** The GRU's validation and test loss fall together and flatten after about 13 epochs. The CNN starts to overfit after about 6 epochs; early stopping keeps that epoch.
+
+### By application and resolution
+
+From the `compare` runs (`plot_results.py` writes `figures/applications.png` and `applications.csv`). Test AUROC on Salzburg + Berlin, radio inputs:
+
+| Label | Share that are 1 | GRU | 1D CNN | XGBoost | Persistence | GRU Brier skill |
+|---|---|---|---|---|---|---|
+| `stream_720p` | 98% | **0.946** | 0.940 | 0.927 | 0.625 | 0.19 |
+| `stream_1080p` | 94% | **0.946** | 0.945 | 0.937 | 0.696 | 0.39 |
+| `stream_4k` | 72% | **0.919** | 0.912 | 0.898 | 0.743 | 0.53 |
+| `call_720p` | 73% | **0.909** | 0.905 | 0.880 | 0.721 | 0.49 |
+| `call_1080p` | 38% | **0.885** | 0.881 | 0.876 | 0.665 | 0.42 |
+| `call_4k` | 6% | **0.909** | 0.901 | 0.881 | 0.767 | 0.09 |
+| `pilot_720p` | 58% | **0.895** | 0.892 | 0.888 | 0.709 | 0.48 |
+| `pilot_1080p` | 36% | **0.904** | **0.904** | 0.902 | 0.717 | 0.47 |
+| `pilot_4k` | 8% | **0.939** | 0.936 | 0.934 | 0.847 | 0.37 |
+
+- **The GRU is best or tied on all nine labels**, so its lead does not come from one application.
+- **The most useful predictions are for the labels that go either way**: 4K streaming, 720p calls and piloting up to 1080p (Brier skill 0.42–0.53). Where the answer is almost always yes (720p streaming, 98%) or almost always no (4K calls, 6%), the model ranks well but its probabilities add little over the base rate.
+- **For the most demanding label, recent throughput beats radio.** For 4K piloting (20 Mbps uplink, i.e. 100 Mbps downlink under the 20% rule, for 20 s straight), persistence has a better Brier skill (0.49) than the GRU (0.37): whether the link can sustain such rates depends on how busy the cell is, which past throughput shows and radio does not.
 
 ### Which inputs matter
 
@@ -183,6 +204,23 @@ Always tested on the Salzburg + Berlin test drives (`experiments.py datasets`). 
 - **Mixing them in damages transfer between the good datasets.** Trained on Salzburg alone, the GRU reaches 0.87 on Berlin's streaming labels; trained on Salzburg + Irish + NordicDat + Vienna, only 0.61.
 - **They do benefit from the others.** Vienna's own model is near guessing (0.53; its 9 training drives were logged in parallel, so they are few independent examples), but a model trained on all five reaches 0.85 on Vienna, and 0.64 without Vienna's data. A model needs the general radio-capacity relation, which the capacity tests provide, and some data from the place it runs.
 - **Each capacity dataset is needed for itself.** Against training on all five, leaving out Salzburg drops Salzburg from 0.91 to 0.64, and leaving out Berlin drops Berlin from 0.89 to 0.61.
+
+### How much history is needed
+
+`experiments.py windows`: windows of 5 to 60 s, all tested on the same seconds (`--warmup 60`). Test AUROC (Brier skill):
+
+| Window | GRU | CNN | GRU, Salzburg | GRU, Berlin |
+|---|---|---|---|---|
+| 5 s | 0.862 (0.30) | 0.867 (0.32) | 0.798 | 0.836 |
+| 10 s | 0.882 (0.35) | 0.885 (0.37) | 0.823 | 0.850 |
+| 20 s | 0.904 (0.41) | 0.904 (0.41) | 0.871 | 0.839 |
+| 30 s | 0.914 (0.44) | 0.909 (0.43) | 0.882 | 0.834 |
+| 40 s (default) | 0.917 (0.44) | **0.913** (0.44) | 0.896 | 0.840 |
+| 60 s | **0.920** (0.45) | 0.910 (0.43) | 0.906 | 0.850 |
+
+- **History matters up to about 30–40 s**, then levels off: from 5 to 40 s, AUROC rises by 0.055. A few seconds of radio measurements are not enough; the models use how the signal has evolved over half a minute.
+- **The gain is all in Salzburg** (0.80 → 0.91), where cars drive along a highway and the signal changes slowly over long stretches. In Berlin, 5 s already gives 0.84 and more history adds nothing; in a dense city, what happens next probably depends more on the next street corner than on the last minute.
+- **The GRU keeps gaining a little up to 60 s (0.920); the CNN peaks at 40 s.** The difference from 40 s is about the size of the spread between seeds, so the default stays at 40 s, which the hyperparameter search chose on validation data. Windows longer than 60 s would need a longer `--warmup`, which drops the first minute of every drive from the data.
 
 ### How the networks are trained
 
