@@ -2,7 +2,7 @@
 
     python src/model/plot_results.py
 
-Writes to runs/experiments/figures/, one figure per experiment that has been run:
+Writes to results/figures/ (kept in git, so the README can show them), one figure per experiment that has been run:
 
     models.png          AUROC and Brier skill of every model, radio inputs and with past throughput (compare)
     inputs.png          input ablation: each radio indicator left out, throughput alone or added (inputs)
@@ -191,11 +191,11 @@ def plot_windows(runs: pd.DataFrame, output: Path) -> None:
     save(fig, output)
 
 
-def plot_applications(runs: pd.DataFrame, output: Path) -> None:
+def plot_applications(runs: pd.DataFrame, output: Path, run_root: Path) -> None:
     """Test AUROC per label for the main models, from their test_metrics.csv; also writes the numbers as CSV."""
     rows = []
     for _, run in runs[runs["name"].isin(["gru", "cnn", "xgb", "persist"])].iterrows():
-        metrics = pd.read_csv(output.parents[1] / "runs" / f"{run['name']}_s{run['seed']}" / "test_metrics.csv")
+        metrics = pd.read_csv(run_root / f"{run['name']}_s{run['seed']}" / "test_metrics.csv")
         metrics = metrics[(metrics["dataset"] == "all") & (metrics["output"] != "macro")]
         rows.append(metrics.assign(model=run["model"]))
     table = pd.concat(rows).groupby(["output", "model"], sort=False)[["positive_rate", "auroc", "brier_skill"]].mean()
@@ -229,20 +229,24 @@ def save(fig: plt.Figure, output: Path, tight: bool = True) -> None:
 PLOTS = {"compare": ("models", plot_models), "inputs": ("inputs", plot_inputs),
          "generalize": ("generalize", plot_generalize), "lookahead": ("lookahead", plot_lookahead),
          "windows": ("windows", plot_windows)}
-EXTRA = {"generalize": ("learnability", plot_learnability), "compare": ("applications", plot_applications)}
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("-i", "--input", type=Path, default=PROJECT_ROOT / "runs" / "experiments")
+    parser.add_argument("-i", "--input", type=Path, default=PROJECT_ROOT / "runs" / "experiments",
+                        help="folder of experiments.py (default: runs/experiments/)")
+    parser.add_argument("-o", "--output", type=Path, default=PROJECT_ROOT / "results" / "figures",
+                        help="figure folder (default: results/figures/)")
     args = parser.parse_args()
+    extra = {"generalize": ("learnability", plot_learnability),
+             "compare": ("applications", lambda runs, out: plot_applications(runs, out, args.input / "runs"))}
     for experiment, (name, plot) in PLOTS.items():
         table = args.input / f"{experiment}.csv"
         if table.exists():
-            plot(pd.read_csv(table), args.input / "figures" / f"{name}.png")
-            if experiment in EXTRA:
-                extra_name, extra_plot = EXTRA[experiment]
-                extra_plot(pd.read_csv(table), args.input / "figures" / f"{extra_name}.png")
+            plot(pd.read_csv(table), args.output / f"{name}.png")
+            if experiment in extra:
+                extra_name, extra_plot = extra[experiment]
+                extra_plot(pd.read_csv(table), args.output / f"{extra_name}.png")
         else:
             print(f"skipped {name}.png: run experiments.py {experiment} first")
 

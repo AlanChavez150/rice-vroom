@@ -92,7 +92,9 @@ A run folder holds `best.pt` (the weights with the lowest validation loss and ev
 Each setting runs with seeds 1 and 2 (`--seeds`) and is tested on the Salzburg + Berlin test drives (`generalize`: on every dataset's test drives). Runs are kept in `runs/experiments/runs/` and reused, so an interrupted experiment resumes with the same command. Each experiment writes `runs/experiments/<experiment>.csv` and prints the mean over seeds. Add `--dry-run` to list the runs first. Then:
 
 ```bash
-.venv/bin/python src/model/plot_results.py            # figures in runs/experiments/figures/
+.venv/bin/python src/model/plot_results.py            # figures in results/figures/ (kept in git)
+.venv/bin/python src/model/plot_history.py runs/experiments/runs/gru_s1 runs/experiments/runs/cnn_s1 \
+    -o results/figures/loss_curves.png
 .venv/bin/python src/model/bootstrap.py runs/experiments/runs/gru_s1 runs/experiments/runs/gru_s2 \
     --vs runs/experiments/runs/xgb_s1 runs/experiments/runs/xgb_s2   # is the GRU really better than XGBoost?
 ```
@@ -133,9 +135,13 @@ Trained on Salzburg + Berlin, tested on their test drives, 20 s look-ahead; mean
 - **Berlin is harder than Salzburg.** Its AUROC is lower, and every model's Brier skill there is only about 0.15, so the probabilities for Berlin are barely better than its usual rate. Berlin has 50 training drives against Salzburg's 403.
 - **Learning curves.** The GRU's validation and test loss fall together and flatten after about 13 epochs. The CNN starts to overfit after about 6 epochs; early stopping keeps that epoch.
 
+![AUROC and Brier skill of every model](../../results/figures/models.png)
+
+![Loss per epoch of the GRU and the CNN](../../results/figures/loss_curves.png)
+
 ### By application and resolution
 
-From the `compare` runs (`plot_results.py` writes `figures/applications.png` and `applications.csv`). Test AUROC on Salzburg + Berlin, radio inputs:
+From the `compare` runs (`results/figures/applications.csv` has the numbers). Test AUROC on Salzburg + Berlin, radio inputs:
 
 | Label | Share that are 1 | GRU | 1D CNN | XGBoost | Persistence | GRU Brier skill |
 |---|---|---|---|---|---|---|
@@ -148,6 +154,8 @@ From the `compare` runs (`plot_results.py` writes `figures/applications.png` and
 | `pilot_720p` | 58% | **0.895** | 0.892 | 0.888 | 0.709 | 0.48 |
 | `pilot_1080p` | 36% | **0.904** | **0.904** | 0.902 | 0.717 | 0.47 |
 | `pilot_4k` | 8% | **0.939** | 0.936 | 0.934 | 0.847 | 0.37 |
+
+![AUROC per application and resolution](../../results/figures/applications.png)
 
 - **The GRU is best or tied on all nine labels**, so its lead does not come from one application.
 - **The most useful predictions are for the labels that go either way**: 4K streaming, 720p calls and piloting up to 1080p (Brier skill 0.42–0.53). Where the answer is almost always yes (720p streaming, 98%) or almost always no (4K calls, 6%), the model ranks well but its probabilities add little over the base rate.
@@ -166,6 +174,8 @@ From the `compare` runs (`plot_results.py` writes `figures/applications.png` and
 | without RSRQ | 0.904 | 0.897 |
 | past downlink throughput only | 0.916 | 0.919 |
 | radio + past downlink throughput | **0.947** | **0.946** |
+
+![Input ablation](../../results/figures/inputs.png)
 
 - **Every radio indicator adds a little and none is essential.** Signal strength (RSRP) and quality (RSRQ) matter most; SINR overlaps with RSRQ; RSSI matters least (it is the noisiest, and Salzburg logged it only 54% of the time).
 - **Radio and throughput history are equally informative alone and complementary together.** Radio describes the link to the base station; throughput also reflects how busy the cell is. Each knows something the other does not.
@@ -189,7 +199,7 @@ Always tested on the Salzburg + Berlin test drives (`experiments.py datasets`). 
 
 ### Across all five datasets
 
-`experiments.py generalize` trains on each dataset alone, on all five, and on all but one, and tests on every dataset. Datasets are compared on the streaming labels, the only ones every dataset has. `figures/generalize.png` shows the full matrix; the diagonal (trained and tested on the same dataset) and `dataset.py`'s description of the datasets explain it:
+`experiments.py generalize` trains on each dataset alone, on all five, and on all but one, and tests on every dataset. Datasets are compared on the streaming labels, the only ones every dataset has. The figure below shows the full matrix; the diagonal (trained and tested on the same dataset) and `dataset.py`'s description of the datasets explain it:
 
 | Dataset | GRU streaming AUROC, trained on itself | SINR–throughput correlation | 5G share | Median DL |
 |---|---|---|---|---|
@@ -199,7 +209,11 @@ Always tested on the Salzburg + Berlin test drives (`experiments.py datasets`). 
 | Vienna | 0.53 | 0.21 | 12% | 3.6 Mbps |
 | NordicDat | 0.48 | 0.19 | 51% | 36 Mbps |
 
-- **Irish, Vienna and NordicDat cannot be learned even on their own data**, and the reason is measurable: their throughput hardly follows the signal (rank correlation 0.03–0.21, against 0.61–0.78 in Salzburg and Berlin; `figures/learnability.png`). They logged whatever traffic was running, not the link's capacity, so their labels say more about the user than about the link. Much of their traffic is also on 5G, while the four radio indicators describe the LTE anchor.
+![Train on one dataset or a mix, test on each](../../results/figures/generalize.png)
+
+![Learnability against SINR-throughput correlation](../../results/figures/learnability.png)
+
+- **Irish, Vienna and NordicDat cannot be learned even on their own data**, and the reason is measurable: their throughput hardly follows the signal (rank correlation 0.03–0.21, against 0.61–0.78 in Salzburg and Berlin; second figure below). They logged whatever traffic was running, not the link's capacity, so their labels say more about the user than about the link. Much of their traffic is also on 5G, while the four radio indicators describe the LTE anchor.
 - **What they teach can be wrong, not just weak.** A Salzburg model scores 0.36–0.41 on NordicDat, below guessing: there, good coverage probably often coincides with light traffic, which a capacity test never shows.
 - **Mixing them in damages transfer between the good datasets.** Trained on Salzburg alone, the GRU reaches 0.87 on Berlin's streaming labels; trained on Salzburg + Irish + NordicDat + Vienna, only 0.61.
 - **They do benefit from the others.** Vienna's own model is near guessing (0.53; its 9 training drives were logged in parallel, so they are few independent examples), but a model trained on all five reaches 0.85 on Vienna, and 0.64 without Vienna's data. A model needs the general radio-capacity relation, which the capacity tests provide, and some data from the place it runs.
@@ -217,6 +231,8 @@ Always tested on the Salzburg + Berlin test drives (`experiments.py datasets`). 
 | 30 s | 0.914 (0.44) | 0.909 (0.43) | 0.882 | 0.834 |
 | 40 s (default) | 0.917 (0.44) | **0.913** (0.44) | 0.896 | 0.840 |
 | 60 s | **0.920** (0.45) | 0.910 (0.43) | 0.906 | 0.850 |
+
+![AUROC against window length](../../results/figures/windows.png)
 
 - **History matters up to about 30–40 s**, then levels off: from 5 to 40 s, AUROC rises by 0.055. A few seconds of radio measurements are not enough; the models use how the signal has evolved over half a minute.
 - **The gain is all in Salzburg** (0.80 → 0.91), where cars drive along a highway and the signal changes slowly over long stretches. In Berlin, 5 s already gives 0.84 and more history adds nothing; in a dense city, what happens next probably depends more on the next street corner than on the last minute.
@@ -244,6 +260,8 @@ None of these changes the result by more than 0.003, about the difference betwee
 | 5 s | **0.934** (0.48) | 0.931 (0.47) | 0.812 (0.43) |
 | 10 s | **0.927** (0.47) | 0.925 (0.47) | 0.763 (0.27) |
 | 20 s (default) | **0.917** (0.44) | 0.913 (0.44) | 0.721 (0.18) |
+
+![AUROC and Brier skill against look-ahead](../../results/figures/lookahead.png)
 
 - **Shorter look-aheads are easier to predict**, because fewer unseen events fit in the next 5 s than in the next 20 s. Part of the AUROC gain comes from the labels themselves: a shorter stretch is more often good (e.g. 72% → 89% of `stream_4k` labels), and the Brier skill, which accounts for that, rises less (0.44 → 0.48).
 - **The networks' lead over persistence grows with the look-ahead.** At 5 s the last seconds' throughput is a fair guess (Brier skill 0.43 against the GRU's 0.48); at 20 s it is not (0.18 against 0.44). Radio measurements are most useful when predicting further ahead.
