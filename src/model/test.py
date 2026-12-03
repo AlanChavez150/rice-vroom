@@ -12,6 +12,7 @@ and prints the models side by side.
 """
 
 import argparse
+import json
 import logging
 from pathlib import Path
 
@@ -58,11 +59,13 @@ def test(
     table = pd.concat(tables, names=["dataset", "output"])
 
     table.round(5).to_csv(run_dir / "test_metrics.csv")
+    (run_dir / "test_datasets.json").write_text(json.dumps(sorted({drive.dataset for drive in drives})))
     np.savez_compressed(
         run_dir / "test_predictions.npz",
         probs=probs,
         labels=labels,
         dataset=np.array(DATASETS)[ids],
+        group=test_set.group_ids,
     )
     title = f"{config['model'].upper()}, T = {config['window']} s"
     plot_reliability(labels, probs, title, run_dir / "test_reliability.png")

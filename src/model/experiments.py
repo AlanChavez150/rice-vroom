@@ -1,7 +1,10 @@
-"""Experiments of the project. Each run is train.py followed by test.py on the Salzburg + Berlin test drives.
+"""Experiments of the project. Each run is train.py followed by test.py, on the Salzburg + Berlin test drives unless
+said otherwise.
 
     python src/model/experiments.py compare      CNN, GRU and the baselines, with and without past throughput
+    python src/model/experiments.py inputs       input ablation: each radio indicator left out, throughput alone
     python src/model/experiments.py datasets     which datasets to train on, and pre-training on all five
+    python src/model/experiments.py generalize   train on each dataset, all five, and all but one; test on each
     python src/model/experiments.py procedure    batch size, window stride, nested outputs
     python src/model/experiments.py lookahead    labels that cover 5, 10 or 20 s (relabels into runs/labels/)
     python src/model/experiments.py tune         random search over SPACE (the defaults of train.py came from it)
@@ -25,7 +28,7 @@ from pathlib import Path
 import pandas as pd
 
 from dataset import PROJECT_ROOT
-from schema import DATASETS, MAIN_DATASETS
+from schema import DATASETS, FEATURE_SETS, MAIN_DATASETS
 from train import TUNED
 
 SRC = Path(__file__).resolve().parent
@@ -66,6 +69,7 @@ class Job:
     name: str
     model: str
     argv: list[str] = field(default_factory=list)
+    test_on: list[str] = field(default_factory=lambda: MAIN_DATASETS)
 
 
 # ---------------------------------------------------------------- experiments
@@ -74,6 +78,30 @@ class Job:
 def compare(args: argparse.Namespace) -> list[Job]:
     jobs = [Job(model, model) for model in [*NETWORKS, "logreg", "xgb", "persist"]]
     jobs += [Job(f"{model}_radio+dl", model, ["--features", "radio+dl"]) for model in [*NETWORKS, "xgb"]]
+    return jobs
+
+
+def inputs(args: argparse.Namespace) -> list[Job]:
+    """Which inputs matter: all radio indicators, each one left out, and past throughput alone or added."""
+    jobs = []
+    for model in NETWORKS:
+        jobs.append(Job(model, model))
+        jobs += [Job(f"{model}_{features}", model, ["--features", features])
+                 for features in FEATURE_SETS if features != "radio"]
+    return jobs
+
+
+def generalize(args: argparse.Namespace) -> list[Job]:
+    """Train on each dataset alone, on all five and on all but one; test on the test drives of every dataset."""
+    sets = {name: [name] for name in DATASETS}
+    sets["salzburg+berlin"] = MAIN_DATASETS
+    sets["all"] = DATASETS
+    sets.update({f"all-{name}": [other for other in DATASETS if other != name] for name in DATASETS})
+    jobs = []
+    for model in NETWORKS:
+        for name, train_on in sets.items():
+            job_name = model if name == "salzburg+berlin" else f"{model}_{name}"
+            jobs.append(Job(job_name, model, ["--datasets", *train_on], test_on=DATASETS))
     return jobs
 
 
@@ -130,7 +158,15 @@ def tune(args: argparse.Namespace) -> list[Job]:
     return jobs
 
 
-EXPERIMENTS = {"compare": compare, "datasets": datasets, "procedure": procedure, "lookahead": lookahead, "tune": tune}
+EXPERIMENTS = {
+    "compare": compare,
+    "inputs": inputs,
+    "datasets": datasets,
+    "generalize": generalize,
+    "procedure": procedure,
+    "lookahead": lookahead,
+    "tune": tune,
+}
 
 
 # ---------------------------------------------------------------- running
@@ -148,20 +184,33 @@ class Runner:
         data = argv[argv.index("-i"): argv.index("-i") + 2] if "-i" in argv else []
         train = [sys.executable, str(SRC / "train.py"), "-m", job.model, *argv, "--seed", str(seed), "--track-test",
                  "-o", str(run_dir)]
-        test = [sys.executable, str(SRC / "test.py"), str(run_dir), *data, "--datasets", *MAIN_DATASETS]
+        test = [sys.executable, str(SRC / "test.py"), str(run_dir), *data, "--datasets", *job.test_on]
         if self.args.dry_run:
             print(" ".join(train))
             return None
 
-        if not (run_dir / "test_metrics.csv").exists():
+        commands = []
+        if not (run_dir / "summary.json").exists():
             shutil.rmtree(run_dir, ignore_errors=True)
             run_dir.mkdir(parents=True)
-            with open(run_dir.with_suffix(".log"), "w") as log:
-                for command in (train, test):
-                    if subprocess.run(command, stdout=log, stderr=subprocess.STDOUT).returncode != 0:
-                        print(f"{run_dir.name}: FAILED, see {run_dir.with_suffix('.log')}", flush=True)
-                        return None
+            commands.append(train)
+        if not self.tested_on(run_dir, job.test_on):  # e.g. a run shared with an experiment that tests on fewer
+            commands.append(test)
+        with open(run_dir.with_suffix(".log"), "a") as log:
+            for command in commands:
+                if subprocess.run(command, stdout=log, stderr=subprocess.STDOUT).returncode != 0:
+                    print(f"{run_dir.name}: FAILED, see {run_dir.with_suffix('.log')}", flush=True)
+                    return None
         return self.results(job, seed, run_dir)
+
+    @staticmethod
+    def tested_on(run_dir: Path, datasets: list[str]) -> bool:
+        """Whether test_metrics.csv covers these datasets (a dataset without test windows is never listed)."""
+        if not (run_dir / "test_metrics.csv").exists():
+            return False
+        record = run_dir / "test_datasets.json"  # written by test.py; older runs were tested on Salzburg + Berlin
+        tested = json.loads(record.read_text()) if record.exists() else MAIN_DATASETS
+        return set(datasets) <= set(tested)
 
     def results(self, job: Job, seed: int, run_dir: Path) -> dict:
         summary = json.loads((run_dir / "summary.json").read_text())
@@ -173,6 +222,9 @@ class Runner:
         for _, macro in metrics[metrics["output"] == "macro"].iterrows():
             prefix = "test" if macro["dataset"] == "all" else macro["dataset"]
             row.update({f"{prefix}_{metric}": macro[metric] for metric in ("auroc", "brier", "brier_skill")})
+        # Streaming is the one application with labels in every dataset, so it compares datasets like for like.
+        stream = metrics[metrics["output"].str.startswith("stream_")].groupby("dataset")["auroc"].mean()
+        row.update({f"{'test' if dataset == 'all' else dataset}_stream_auroc": value for dataset, value in stream.items()})
         print(f"{run_dir.name}: val {row['val_loss']:.4f}  test auroc {row['test_auroc']:.3f}", flush=True)
         return row
 
@@ -191,10 +243,10 @@ class Runner:
 
         runs = pd.DataFrame(rows)
         runs.to_csv(self.args.output / f"{name}.csv", index=False)
-        columns = ["val_loss", "test_auroc", "test_brier", "salzburg_auroc", "berlin_auroc"]
+        columns = ["val_loss", "test_auroc", "test_brier"] + [f"{d}_auroc" for d in DATASETS if f"{d}_auroc" in runs]
         means = runs.groupby("name", sort=False)[columns].mean()
         means["seeds"] = runs.groupby("name", sort=False).size()
-        print(f"\n{name}: mean over seeds (test = Salzburg + Berlin test drives)")
+        print(f"\n{name}: mean over seeds")
         print(means.loc[[job.name for job in jobs if job.name in means.index]].round(4).to_string())
 
 

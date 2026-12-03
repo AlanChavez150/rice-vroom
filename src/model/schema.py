@@ -12,6 +12,9 @@ FEATURE_SETS = {
     # Past downlink throughput as well. ul_tput is left out: where it was not measured, the labelled files fill
     # it with 0.2 x dl_tput, which is the labelling rule itself.
     "radio+dl": RADIO_FEATURES + ["dl_tput"],
+    "dl": ["dl_tput"],
+    # Input ablation: the radio indicators without one of them ("radio-SINR" etc.).
+    **{f"radio-{left_out}": [f for f in RADIO_FEATURES if f != left_out] for left_out in RADIO_FEATURES},
 }
 
 # Readings below this are "no value" placeholders or modem glitches (see data/unlabelled/README.md).

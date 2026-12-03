@@ -246,10 +246,13 @@ class WindowDataset(Dataset):
         self.rssi_mask_prob = rssi_mask_prob
         self.input_noise = input_noise
         self.n_features = len(features)
-        self.rssi_cols = [features.index("RSSI"), features.index("RSSI") + len(features)]
+        self.rssi_cols = [features.index("RSSI"), features.index("RSSI") + len(features)] if "RSSI" in features else []
         self.offsets = torch.arange(-window + 1, 1)
 
-        inputs, labels, ends, dataset_ids = [], [], [], []
+        groups = group_parallel_drives(drives)
+        group_of = {id(drive): i for i, group in enumerate(groups) for drive in group}
+
+        inputs, labels, ends, dataset_ids, group_ids = [], [], [], [], []
         offset = 0
         for drive in drives:
             seen = np.concatenate([[0], np.cumsum(drive.has_radio)])
@@ -262,12 +265,14 @@ class WindowDataset(Dataset):
             labels.append(drive.labels)
             ends.append(t + offset)
             dataset_ids.append(np.full(len(t), DATASETS.index(drive.dataset)))
+            group_ids.append(np.full(len(t), group_of[id(drive)]))
             offset += len(known)
 
         self.inputs = torch.from_numpy(np.concatenate(inputs))
         self.labels = torch.from_numpy(np.concatenate(labels))
         self.ends = torch.from_numpy(np.concatenate(ends))
         self.dataset_ids = np.concatenate(dataset_ids)
+        self.group_ids = np.concatenate(group_ids)  # drives logged at the same time share one (for bootstrap.py)
         if len(self.ends) == 0:
             raise ValueError("no usable windows: check the labels, --window and --warmup")
 
@@ -320,6 +325,37 @@ def make_loader(dataset: WindowDataset, batch_size: int, shuffle: bool = False, 
 # ---------------------------------------------------------------------- CLI
 
 
+def describe(root: Path) -> pd.DataFrame:
+    """What each dataset looks like, to explain why models trained on it do well or badly elsewhere.
+
+    sinr_tput_corr is the rank correlation between SINR and downlink throughput, per second. Where the drive pushed
+    the link to capacity, a better signal means more throughput and the correlation is high; where throughput is
+    whatever traffic happened to run, it is low, and so is what any radio-based model can learn from the labels.
+    """
+    rows = []
+    for dataset in DATASETS:
+        paths = sorted((root / dataset).glob(DRIVE_GLOB))
+        if not paths:
+            continue
+        data = pd.concat([pd.read_csv(path) for path in paths])
+        data[UNRELIABLE_LABELS.get(dataset, [])] = np.nan
+        both = data[["SINR", "dl_tput"]].dropna()
+        rows.append({
+            "dataset": dataset,
+            "drives": len(paths),
+            "hours": round(len(data) / 3600, 1),
+            "5g_share": round((data["rat"] == "5G").mean(), 2),
+            "rssi_logged": round(data["RSSI"].notna().mean(), 2),
+            "median_rsrp": data["RSRP"].median(),
+            "median_sinr": data["SINR"].median(),
+            "median_dl_mbps": round(data["dl_tput"].median(), 1),
+            "sinr_tput_corr": round(both["SINR"].corr(both["dl_tput"], method="spearman"), 2),
+            "labelled_share": round(data[LABELS].notna().any(axis=1).mean(), 2),
+            "stream_4k_rate": round(data["stream_4k"].mean(), 2),
+        })
+    return pd.DataFrame(rows)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__,
@@ -353,6 +389,8 @@ def main() -> None:
             })
     print("Share of known labels that are 1 (NaN = no known labels):")
     print(pd.DataFrame(rows).to_string(index=False))
+    print("\nThe datasets (sinr_tput_corr: how closely throughput follows the signal; see describe()):")
+    print(describe(args.input).to_string(index=False))
 
 
 if __name__ == "__main__":
