@@ -24,7 +24,7 @@ Trained models, logs and plots go to `runs/`, which git ignores. Run any script 
 | File | What it does |
 |---|---|
 | `schema.py` | feature and label column names, datasets, test split settings |
-| `dataset.py` | labelled CSVs -> train/validation/test drives -> input windows; run it to print label statistics |
+| `dataset.py` | labelled CSVs -> train/validation/test drives -> input windows; run it to describe the datasets |
 | `models.py` | `CNN1D`, `GRUNet` and the logistic regression baseline `LogReg` |
 | `baselines.py` | XGBoost and the persistence baseline |
 | `engine.py` | loss, training epoch, prediction, checkpoints |
@@ -33,6 +33,8 @@ Trained models, logs and plots go to `runs/`, which git ignores. Run any script 
 | `test.py` | tests one or more trained models and prints them side by side |
 | `plot_history.py` | train, validation and test loss per epoch |
 | `experiments.py` | the experiments of the report, with several seeds each |
+| `plot_results.py` | the report's figures, from the experiment tables |
+| `bootstrap.py` | 95% interval for the difference between two models, resampling test drives |
 
 ## How the data is used
 
@@ -78,13 +80,21 @@ A run folder holds `best.pt` (the weights with the lowest validation loss and ev
 
 ```bash
 .venv/bin/python src/model/experiments.py compare     # networks against the baselines, with and without past throughput
+.venv/bin/python src/model/experiments.py inputs      # input ablation: each radio indicator left out, throughput alone
 .venv/bin/python src/model/experiments.py datasets    # which datasets to train on; pre-training on all five
+.venv/bin/python src/model/experiments.py generalize  # train on each dataset, all five, all but one; test on every dataset
 .venv/bin/python src/model/experiments.py procedure   # batch size, window stride, nested outputs
 .venv/bin/python src/model/experiments.py lookahead   # labels covering 5, 10 or 20 s (relabels into runs/labels/)
 .venv/bin/python src/model/experiments.py tune        # the random search the defaults came from
 ```
 
-Each setting runs with seeds 1 and 2 (`--seeds`) and is tested on the Salzburg + Berlin test drives. Runs are kept in `runs/experiments/runs/` and reused, so an interrupted experiment resumes with the same command. Each experiment writes `runs/experiments/<experiment>.csv` and prints the mean over seeds. Add `--dry-run` to list the runs first.
+Each setting runs with seeds 1 and 2 (`--seeds`) and is tested on the Salzburg + Berlin test drives (`generalize`: on every dataset's test drives). Runs are kept in `runs/experiments/runs/` and reused, so an interrupted experiment resumes with the same command. Each experiment writes `runs/experiments/<experiment>.csv` and prints the mean over seeds. Add `--dry-run` to list the runs first. Then:
+
+```bash
+.venv/bin/python src/model/plot_results.py            # figures in runs/experiments/figures/
+.venv/bin/python src/model/bootstrap.py runs/experiments/runs/gru_s1 runs/experiments/runs/gru_s2 \
+    --vs runs/experiments/runs/xgb_s1 runs/experiments/runs/xgb_s2   # is the GRU really better than XGBoost?
+```
 
 ## Metrics
 
@@ -116,10 +126,28 @@ Trained on Salzburg + Berlin, tested on their test drives, 20 s look-ahead; mean
 | **GRU** | radio + past DL throughput | **0.947** | **0.54** | 0.935 | 0.900 |
 
 - **Radio measurements alone predict the link well.** The GRU ranks a good second above a bad one 92% of the time. The CNN is close behind; both beat XGBoost and clearly beat logistic regression, so the task needs a non-linear model.
-- **Recent throughput alone predicts it poorly.** "The next 20 s will be like the last 20 s" reaches only 0.721.
-- **Adding past throughput helps every model (+0.03 AUROC) but removes the networks' lead.** With it, XGBoost is as good as the GRU, and slightly better on Berlin.
+- **The differences are not luck in the choice of test drives.** `bootstrap.py` (1,000 resamples of the test drives) gives these 95% intervals for the difference in AUROC: GRU − XGBoost +0.014 [+0.010, +0.023]; CNN − XGBoost +0.010 [+0.007, +0.017]; GRU − CNN +0.004 [+0.002, +0.008]. With past throughput, GRU − XGBoost is +0.002 [−0.001, +0.004], so no difference. The networks' lead comes from Salzburg (+0.040 [+0.020, +0.049]); Berlin's test drives form only 4 independent groups, too few to tell (+0.001 [−0.014, +0.014]).
+- **A fixed rule on recent throughput predicts poorly.** "The next 20 s will be like the last 20 s" reaches only 0.721, but a network given the same throughput history does as well as one given radio (see "Which inputs matter").
+- **Adding past throughput helps every model (+0.03 AUROC) but removes the networks' lead.** With it, XGBoost is as good as the GRU.
 - **Berlin is harder than Salzburg.** Its AUROC is lower, and every model's Brier skill there is only about 0.15, so the probabilities for Berlin are barely better than its usual rate. Berlin has 50 training drives against Salzburg's 403.
 - **Learning curves.** The GRU's validation and test loss fall together and flatten after about 13 epochs. The CNN starts to overfit after about 6 epochs; early stopping keeps that epoch.
+
+### Which inputs matter
+
+`experiments.py inputs`. Test AUROC on Salzburg + Berlin:
+
+| Inputs | GRU | CNN |
+|---|---|---|
+| RSRP, RSRQ, SINR, RSSI (default) | 0.917 | 0.913 |
+| without RSSI | 0.911 | 0.911 |
+| without SINR | 0.908 | 0.906 |
+| without RSRP | 0.906 | 0.898 |
+| without RSRQ | 0.904 | 0.897 |
+| past downlink throughput only | 0.916 | 0.919 |
+| radio + past downlink throughput | **0.947** | **0.946** |
+
+- **Every radio indicator adds a little and none is essential.** Signal strength (RSRP) and quality (RSRQ) matter most; SINR overlaps with RSRQ; RSSI matters least (it is the noisiest, and Salzburg logged it only 54% of the time).
+- **Radio and throughput history are equally informative alone and complementary together.** Radio describes the link to the base station; throughput also reflects how busy the cell is. Each knows something the other does not.
 
 ### Which data to train on
 
@@ -133,10 +161,28 @@ Always tested on the Salzburg + Berlin test drives (`experiments.py datasets`). 
 | All five datasets | 0.868 | 0.843 | 0.847 | 0.836 |
 | All five, then fine-tuned on Salzburg + Berlin | 0.894 | 0.841 | 0.875 | 0.819 |
 
-- **Models do not transfer between the two cities**: a model trained on one loses 0.10–0.15 AUROC on the other.
+- **Models do not transfer between the two cities**: a model trained on one loses 0.10–0.15 AUROC on the other. Most of the loss is in the call and pilot labels; for streaming, a Salzburg model still reaches 0.87 on Berlin (see below).
 - **Training on both cities** costs about 0.01 against a model of each city's own, and gives one model that works on both.
 - **Adding the other three datasets hurts Salzburg** (0.896 → 0.868 for the GRU), because their labels follow the traffic rather than the link.
 - **Pre-training on all five and fine-tuning** ends where training on Salzburg + Berlin alone does: the other datasets teach nothing that carries over.
+
+### Across all five datasets
+
+`experiments.py generalize` trains on each dataset alone, on all five, and on all but one, and tests on every dataset. Datasets are compared on the streaming labels, the only ones every dataset has. `figures/generalize.png` shows the full matrix; the diagonal (trained and tested on the same dataset) and `dataset.py`'s description of the datasets explain it:
+
+| Dataset | GRU streaming AUROC, trained on itself | SINR–throughput correlation | 5G share | Median DL |
+|---|---|---|---|---|
+| Salzburg | 0.93 | 0.78 | 0% | 34 Mbps |
+| Berlin | 0.90 | 0.61 | 0% | 39 Mbps |
+| Irish | 0.61 | 0.03 | 66% | 0.6 Mbps |
+| Vienna | 0.53 | 0.21 | 12% | 3.6 Mbps |
+| NordicDat | 0.48 | 0.19 | 51% | 36 Mbps |
+
+- **Irish, Vienna and NordicDat cannot be learned even on their own data**, and the reason is measurable: their throughput hardly follows the signal (rank correlation 0.03–0.21, against 0.61–0.78 in Salzburg and Berlin; `figures/learnability.png`). They logged whatever traffic was running, not the link's capacity, so their labels say more about the user than about the link. Much of their traffic is also on 5G, while the four radio indicators describe the LTE anchor.
+- **What they teach can be wrong, not just weak.** A Salzburg model scores 0.36–0.41 on NordicDat, below guessing: there, good coverage probably often coincides with light traffic, which a capacity test never shows.
+- **Mixing them in damages transfer between the good datasets.** Trained on Salzburg alone, the GRU reaches 0.87 on Berlin's streaming labels; trained on Salzburg + Irish + NordicDat + Vienna, only 0.61.
+- **They do benefit from the others.** Vienna's own model is near guessing (0.53; its 9 training drives were logged in parallel, so they are few independent examples), but a model trained on all five reaches 0.85 on Vienna, and 0.64 without Vienna's data. A model needs the general radio-capacity relation, which the capacity tests provide, and some data from the place it runs.
+- **Each capacity dataset is needed for itself.** Against training on all five, leaving out Salzburg drops Salzburg from 0.91 to 0.64, and leaving out Berlin drops Berlin from 0.89 to 0.61.
 
 ### How the networks are trained
 

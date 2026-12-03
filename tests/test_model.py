@@ -19,7 +19,7 @@ from baselines import Persistence  # noqa: E402
 from dataset import Scaler, WindowDataset, group_parallel_drives, load_drives, read_drive, split_validation  # noqa: E402
 from engine import load_checkpoint, masked_bce, pick_device  # noqa: E402
 from models import build_model  # noqa: E402
-from schema import LABELS, RADIO_FEATURES  # noqa: E402
+from schema import FEATURE_SETS, LABELS, RADIO_FEATURES  # noqa: E402
 
 
 def write_drive(path: Path, seconds=200, start="2024-01-01T00:00:00Z", skip=(), seed=0) -> Path:
@@ -185,19 +185,20 @@ def train_args(root, run_dir, name, *extra):
 
 
 @pytest.mark.parametrize("name", ["cnn", "gru"])
-@pytest.mark.parametrize("features", ["radio", "radio+dl"])
+@pytest.mark.parametrize("features", ["radio", "radio+dl", "dl"])
 def test_train_then_test(tmp_path, name, features):
     root = labelled_root(tmp_path)
     run_dir = tmp_path / "run"
     train_script.train(train_args(root, run_dir, name, "--features", features, "--track-test"))
     table = test_script.test(run_dir, root, "cpu", 256, 0.5)
-    assert table.loc[("all", "macro"), "auroc"] > 0.85
+    if "RSRP" in FEATURE_SETS[features]:  # the synthetic labels follow RSRP; throughput is constant
+        assert table.loc[("all", "macro"), "auroc"] > 0.85
     assert {"test_metrics.csv", "test_predictions.npz", "test_reliability.png"} <= {f.name for f in run_dir.iterdir()}
     assert {"test_loss", "train_eval_loss"} <= set(pd.read_csv(run_dir / "history.csv").columns)
 
     first, _ = load_checkpoint(run_dir / "best.pt", pick_device("cpu"))
     second, _ = load_checkpoint(run_dir / "best.pt", pick_device("cpu"))
-    x = torch.randn(2, 10, 8 if features == "radio" else 10)
+    x = torch.randn(2, 10, 2 * len(FEATURE_SETS[features]))
     assert torch.equal(first.eval()(x), second.eval()(x))
 # ------------------------------------------------ options, baselines and experiments
 
