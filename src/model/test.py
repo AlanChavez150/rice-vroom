@@ -2,17 +2,16 @@
 
     python src/model/test.py runs/cnn runs/gru
 
-Writes to each run folder:
+Writes to each run folder (with --prefix, other names, so that tests on other datasets do not overwrite these):
 
-    test_metrics.csv       metrics per output, for all datasets together and for each one
-    test_predictions.npz   probabilities, labels and dataset of every test window
+    test_metrics.csv       metrics per output, for all tested datasets together ("all") and for each one
+    test_predictions.npz   probabilities, labels, dataset and drive group of every test window
     test_reliability.png   reliability diagrams
 
 and prints the models side by side.
 """
 
 import argparse
-import json
 import logging
 from pathlib import Path
 
@@ -39,6 +38,7 @@ def test(
     threshold: float,
     datasets: list[str] | None = None,
     drives: list[Drive] | None = None,
+    prefix: str = "test",
 ) -> pd.DataFrame:
     """Evaluate the model in run_dir. Returns its metrics, indexed by (dataset, output).
 
@@ -58,17 +58,16 @@ def test(
             tables[dataset] = evaluate(labels[ids == i], probs[ids == i], threshold)
     table = pd.concat(tables, names=["dataset", "output"])
 
-    table.round(5).to_csv(run_dir / "test_metrics.csv")
-    (run_dir / "test_datasets.json").write_text(json.dumps(sorted({drive.dataset for drive in drives})))
+    table.round(5).to_csv(run_dir / f"{prefix}_metrics.csv")
     np.savez_compressed(
-        run_dir / "test_predictions.npz",
+        run_dir / f"{prefix}_predictions.npz",
         probs=probs,
         labels=labels,
         dataset=np.array(DATASETS)[ids],
         group=test_set.group_ids,
     )
     title = f"{config['model'].upper()}, T = {config['window']} s"
-    plot_reliability(labels, probs, title, run_dir / "test_reliability.png")
+    plot_reliability(labels, probs, title, run_dir / f"{prefix}_reliability.png")
     return table
 
 
@@ -80,6 +79,7 @@ def main() -> None:
     parser.add_argument("runs", type=Path, nargs="+", help="run folders written by train.py")
     parser.add_argument("-i", "--input", type=Path, default=LABELLED_ROOT, help="labelled data folder")
     parser.add_argument("--datasets", nargs="+", choices=DATASETS, help="test on these (default: as trained)")
+    parser.add_argument("--prefix", default="test", help="start of the output file names (default: test)")
     parser.add_argument("--threshold", type=float, default=0.5, help="probability counted as supportable")
     parser.add_argument("--batch-size", type=int, default=2048)
     parser.add_argument("--device", default="auto", help="auto, cpu, cuda or mps")
@@ -89,7 +89,8 @@ def main() -> None:
     coloredlogs.install(level="INFO", fmt=LOG_FORMAT)
 
     results = {
-        run_dir.name: test(run_dir, args.input, args.device, args.batch_size, args.threshold, args.datasets)
+        run_dir.name: test(run_dir, args.input, args.device, args.batch_size, args.threshold, args.datasets,
+                            prefix=args.prefix)
         for run_dir in args.runs
     }
     for name, table in results.items():

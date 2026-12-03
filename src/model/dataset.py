@@ -326,34 +326,55 @@ def make_loader(dataset: WindowDataset, batch_size: int, shuffle: bool = False, 
 
 
 def describe(root: Path) -> pd.DataFrame:
-    """What each dataset looks like, to explain why models trained on it do well or badly elsewhere.
+    """Measured properties of each dataset, used in the README to explain the results.
 
-    sinr_tput_corr is the rank correlation between SINR and downlink throughput, per second. Where the drive pushed
-    the link to capacity, a better signal means more throughput and the correlation is high; where throughput is
-    whatever traffic happened to run, it is low, and so is what any radio-based model can learn from the labels.
+    sinr_tput_corr     Spearman rank correlation of SINR and downlink throughput over all seconds; _4g and _5g on
+                       the seconds of that technology only. The signal columns are always the LTE anchor's
+                       (data/unlabelled/README.md), while 5G throughput includes the NR link.
+    sinr_autocorr_10s  Pearson correlation of SINR with itself 10 s later, within drives, averaged over drives:
+                       how much the current signal says about the signal 10 s ahead.
+    Irish download drives, documented as saturating the link, are also described on their own.
     """
     rows = []
     for dataset in DATASETS:
         paths = sorted((root / dataset).glob(DRIVE_GLOB))
         if not paths:
             continue
-        data = pd.concat([pd.read_csv(path) for path in paths])
-        data[UNRELIABLE_LABELS.get(dataset, [])] = np.nan
-        both = data[["SINR", "dl_tput"]].dropna()
-        rows.append({
-            "dataset": dataset,
-            "drives": len(paths),
-            "hours": round(len(data) / 3600, 1),
-            "5g_share": round((data["rat"] == "5G").mean(), 2),
-            "rssi_logged": round(data["RSSI"].notna().mean(), 2),
-            "median_rsrp": data["RSRP"].median(),
-            "median_sinr": data["SINR"].median(),
-            "median_dl_mbps": round(data["dl_tput"].median(), 1),
-            "sinr_tput_corr": round(both["SINR"].corr(both["dl_tput"], method="spearman"), 2),
-            "labelled_share": round(data[LABELS].notna().any(axis=1).mean(), 2),
-            "stream_4k_rate": round(data["stream_4k"].mean(), 2),
-        })
+        drives = [pd.read_csv(path) for path in paths]
+        rows.append(describe_drives(dataset, drives))
+        if dataset == "irish":
+            rows.append(describe_drives("irish (download)", [d for p, d in zip(paths, drives) if "download" in p.stem.lower()]))
     return pd.DataFrame(rows)
+
+
+def describe_drives(name: str, drives: list[pd.DataFrame]) -> dict:
+    data = pd.concat(drives)
+    data[UNRELIABLE_LABELS.get(name, [])] = np.nan
+
+    def corr(rows: pd.DataFrame) -> float:
+        both = rows[["SINR", "dl_tput"]].dropna()
+        return round(both["SINR"].corr(both["dl_tput"], method="spearman"), 2) if len(both) > 100 else np.nan
+
+    lagged = []
+    for drive in drives:
+        sinr = drive["SINR"].to_numpy(float)
+        now, later = sinr[:-10], sinr[10:]
+        ok = ~np.isnan(now) & ~np.isnan(later)
+        if ok.sum() > 30 and now[ok].std() > 0 and later[ok].std() > 0:
+            lagged.append(np.corrcoef(now[ok], later[ok])[0, 1])
+    return {
+        "dataset": name,
+        "drives": len(drives),
+        "hours": round(len(data) / 3600, 1),
+        "5g_share": round((data["rat"] == "5G").mean(), 2),
+        "rssi_logged": round(data["RSSI"].notna().mean(), 2),
+        "median_dl_mbps": round(data["dl_tput"].median(), 1),
+        "sinr_tput_corr": corr(data),
+        "sinr_tput_corr_4g": corr(data[data["rat"] == "4G"]),
+        "sinr_tput_corr_5g": corr(data[data["rat"] == "5G"]),
+        "sinr_autocorr_10s": round(float(np.mean(lagged)), 2),
+        "stream_4k_rate": round(data["stream_4k"].mean(), 2),
+    }
 
 
 def main() -> None:
@@ -389,7 +410,7 @@ def main() -> None:
             })
     print("Share of known labels that are 1 (NaN = no known labels):")
     print(pd.DataFrame(rows).to_string(index=False))
-    print("\nThe datasets (sinr_tput_corr: how closely throughput follows the signal; see describe()):")
+    print("\nMeasured properties of the datasets (see describe()):")
     print(describe(args.input).to_string(index=False))
 
 

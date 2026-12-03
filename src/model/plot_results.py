@@ -2,13 +2,15 @@
 
     python src/model/plot_results.py
 
-Writes to runs/experiments/figures/, one figure per experiment that has been run:
+Writes to results/figures/ (kept in git, so the README can show them), one figure per experiment that has been run:
 
     models.png          AUROC and Brier skill of every model, radio inputs and with past throughput (compare)
     inputs.png          input ablation: each radio indicator left out, throughput alone or added (inputs)
     generalize.png      train on one dataset or a combination, test on each dataset (generalize)
     learnability.png    each dataset's own AUROC against how closely its throughput follows the signal
     lookahead.png       AUROC against how far ahead the labels look (lookahead)
+    windows.png         AUROC against how many seconds of history the models see (windows)
+    applications.png    AUROC of each application and resolution, and applications.csv with the numbers (compare)
 
 Dots are the mean over the seeds; the horizontal lines span the seeds.
 """
@@ -172,6 +174,49 @@ def plot_lookahead(runs: pd.DataFrame, output: Path) -> None:
     save(fig, output)
 
 
+def plot_windows(runs: pd.DataFrame, output: Path) -> None:
+    runs = runs.assign(window=runs["name"].str.extract(r"window(\d+)", expand=False).astype(float).fillna(40))
+    fig, ax = plt.subplots(figsize=(6.5, 4))
+    for model in ("gru", "cnn"):
+        own = runs[runs["model"] == model].groupby("window")["test_auroc"].agg(["mean", "min", "max"])
+        ax.fill_between(own.index, own["min"], own["max"], color=COLORS[model], alpha=0.15, linewidth=0)
+        ax.plot(own.index, own["mean"], color=COLORS[model], linewidth=2, marker="o", markersize=8,
+                markeredgecolor="white", markeredgewidth=1.5, label=NAMES[model])
+    ax.set_xticks(sorted(runs["window"].unique()))
+    ax.set_xlabel("seconds of history the model sees", color=MUTED)
+    ax.set_ylabel("test AUROC, Salzburg + Berlin", color=MUTED)
+    ax.legend(frameon=False, fontsize=9)
+    style(ax, "y")
+    ax.set_title("How much history is needed", loc="left", fontsize=11, color=TEXT)
+    save(fig, output)
+
+
+def plot_applications(runs: pd.DataFrame, output: Path, run_root: Path) -> None:
+    """Test AUROC per label for the main models, from their test_metrics.csv; also writes the numbers as CSV."""
+    rows = []
+    for _, run in runs[runs["name"].isin(["gru", "cnn", "xgb", "persist"])].iterrows():
+        metrics = pd.read_csv(run_root / f"{run['name']}_s{run['seed']}" / "test_metrics.csv")
+        metrics = metrics[(metrics["dataset"] == "all") & (metrics["output"] != "macro")]
+        rows.append(metrics.assign(model=run["model"]))
+    table = pd.concat(rows).groupby(["output", "model"], sort=False)[["positive_rate", "auroc", "brier_skill"]].mean()
+    table.round(3).to_csv(output.with_suffix(".csv"))
+
+    labels = list(dict.fromkeys(table.index.get_level_values("output")))
+    fig, ax = plt.subplots(figsize=(8, 5))
+    y = np.arange(len(labels))[::-1]
+    for model in ("gru", "cnn", "xgb", "persist"):
+        values = table.xs(model, level="model").reindex(labels)["auroc"]
+        ax.plot(values, y, "o", color=COLORS[model], markersize=8, markeredgecolor="white", markeredgewidth=1.5,
+                label=NAMES[model])
+    rates = table.xs("gru", level="model").reindex(labels)["positive_rate"]
+    ax.set_yticks(y, [f"{label.replace('_', ' ')}  ({rate:.0%} are 1)" for label, rate in zip(labels, rates)])
+    ax.set_xlabel("test AUROC, Salzburg + Berlin (radio inputs)", color=MUTED)
+    ax.legend(frameon=False, fontsize=9, loc="lower left")
+    style(ax)
+    ax.set_title("By application and resolution", loc="left", fontsize=11, color=TEXT)
+    save(fig, output)
+
+
 def save(fig: plt.Figure, output: Path, tight: bool = True) -> None:
     if tight:
         fig.tight_layout()
@@ -182,21 +227,26 @@ def save(fig: plt.Figure, output: Path, tight: bool = True) -> None:
 
 
 PLOTS = {"compare": ("models", plot_models), "inputs": ("inputs", plot_inputs),
-         "generalize": ("generalize", plot_generalize), "lookahead": ("lookahead", plot_lookahead)}
-EXTRA = {"generalize": ("learnability", plot_learnability)}
+         "generalize": ("generalize", plot_generalize), "lookahead": ("lookahead", plot_lookahead),
+         "windows": ("windows", plot_windows)}
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("-i", "--input", type=Path, default=PROJECT_ROOT / "runs" / "experiments")
+    parser.add_argument("-i", "--input", type=Path, default=PROJECT_ROOT / "runs" / "experiments",
+                        help="folder of experiments.py (default: runs/experiments/)")
+    parser.add_argument("-o", "--output", type=Path, default=PROJECT_ROOT / "results" / "figures",
+                        help="figure folder (default: results/figures/)")
     args = parser.parse_args()
+    extra = {"generalize": ("learnability", plot_learnability),
+             "compare": ("applications", lambda runs, out: plot_applications(runs, out, args.input / "runs"))}
     for experiment, (name, plot) in PLOTS.items():
         table = args.input / f"{experiment}.csv"
         if table.exists():
-            plot(pd.read_csv(table), args.input / "figures" / f"{name}.png")
-            if experiment in EXTRA:
-                extra_name, extra_plot = EXTRA[experiment]
-                extra_plot(pd.read_csv(table), args.input / "figures" / f"{extra_name}.png")
+            plot(pd.read_csv(table), args.output / f"{name}.png")
+            if experiment in extra:
+                extra_name, extra_plot = extra[experiment]
+                extra_plot(pd.read_csv(table), args.output / f"{extra_name}.png")
         else:
             print(f"skipped {name}.png: run experiments.py {experiment} first")
 
