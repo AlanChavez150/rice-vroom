@@ -83,10 +83,10 @@ class GRUNet(nn.Module):
     def __init__(
         self,
         in_channels: int,
-        hidden_size: int = 96,
+        hidden_size: int = 48,
         num_layers: int = 2,
         fc_hidden: int = 64,
-        dropout: float = 0.5,
+        dropout: float = 0.2,
         pool: str = "last",
         nested: bool = False,
     ) -> None:
