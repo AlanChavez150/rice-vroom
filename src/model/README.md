@@ -105,13 +105,13 @@ Each model outputs a probability for each of the 9 labels. They are scored on th
 
 | Metric | Question it answers | Range |
 |---|---|---|
-| **AUROC** | Does the model rank the good moments above the bad ones? It is the chance that a random second where the link *was* good gets a higher probability than a random second where it wasn't. | 0.5 = coin flip, 1 = perfect |
+| **AUROC** | Can the model tell apart the times when the application will work from the times when it won't? Take one test second whose label is 1 (e.g. 4K streams without stalling for the next 20 s) and one whose label is 0 (it stalls), both picked at random. AUROC is the chance that the model gives the first a higher probability than the second. It does not depend on any threshold. | 0.5 = no better than guessing, 1 = always ranks them correctly |
 | **Brier score** | How close are the probabilities to what happened? The mean of (probability − outcome)², where the outcome is 1 or 0. | 0 = perfect, lower is better |
-| **Brier skill** | How much better than always predicting the usual rate (e.g. "4K streaming works 70% of the time")? | 0 = no better, 1 = perfect |
+| **Brier skill** | The Brier score compared with a model that ignores the inputs and always outputs the same probability: the share of test seconds whose label is 1. For example, if 4K streaming works in 70% of test seconds, that model always says 0.7. Brier skill = 1 − (model's Brier score ÷ that model's Brier score), pooled over the 9 labels, i.e. the fraction of the constant guess's error that the model removes. | 0 = no better than the constant guess, 1 = perfect, below 0 = worse |
 | **Precision** | When the model says "supported" (probability ≥ 0.5), how often is it right? | 0 to 1 |
 | **Calibration error** | When the model says 70%, is it right about 70% of the time? `test_reliability.png` shows this per label. | 0 = perfectly calibrated |
 
-AUROC and the Brier score are the two to look at: AUROC says whether the model can tell good from bad moments, the Brier score whether its probabilities can be trusted.
+AUROC and the Brier score are the two to look at: AUROC says whether the model can tell the seconds labelled 1 from those labelled 0, the Brier score whether its probabilities can be trusted. Both are independent of a threshold, so models are ranked by them. Precision depends on the 0.5 threshold and on how common the label is; it is reported per label in "When the model says supported, is it right?".
 
 ## Results
 
@@ -160,6 +160,28 @@ From the `compare` runs (`results/figures/applications.csv` has the numbers). Te
 - **The GRU is best or tied on all nine labels**, so its lead does not come from one application.
 - **The most useful predictions are for the labels that go either way**: 4K streaming, 720p calls and piloting up to 1080p (Brier skill 0.42–0.53). Where the answer is almost always yes (720p streaming, 98%) or almost always no (4K calls, 6%), the model ranks well but its probabilities add little over the base rate.
 - **For the most demanding label, the throughput rule beats the radio model on Brier skill.** For 4K piloting (20 Mbps uplink, i.e. 100 Mbps downlink under the 20% rule, for 20 s straight), persistence has a Brier skill of 0.49 against the GRU's 0.37, although its AUROC is lower (0.847 against 0.939). So radio ranks these seconds better, but the recent throughput gives better-calibrated probabilities for this rare (8%) label. The datasets hold no cell-load information, so why throughput carries this extra information cannot be tested here.
+
+### When the model says "supported", is it right?
+
+A label counts as predicted "supported" when its probability is at least 0.5. **Precision** is the share of those predictions where the application then really worked for 20 s; **recall** is the share of the seconds where it worked that the model predicted as supported. Same `compare` runs, precision / recall:
+
+| Label | Share that are 1 | GRU | 1D CNN | XGBoost | Logistic regression | Persistence | GRU + past DL throughput |
+|---|---|---|---|---|---|---|---|
+| `stream_720p` | 0.98 | 0.98 / 0.99 | 0.98 / 1.00 | 0.98 / 1.00 | 0.98 / 1.00 | 0.98 / 1.00 | 0.99 / 0.99 |
+| `stream_1080p` | 0.94 | 0.96 / 0.98 | 0.96 / 0.99 | 0.96 / 0.99 | 0.94 / 1.00 | 0.94 / 1.00 | 0.97 / 0.98 |
+| `stream_4k` | 0.72 | 0.90 / 0.92 | 0.89 / 0.93 | 0.87 / 0.94 | 0.85 / 0.90 | 0.83 / 0.87 | 0.91 / 0.95 |
+| `call_720p` | 0.73 | 0.89 / 0.92 | 0.89 / 0.92 | 0.86 / 0.94 | 0.84 / 0.91 | 0.83 / 0.86 | 0.90 / 0.94 |
+| `call_1080p` | 0.38 | 0.77 / 0.67 | 0.77 / 0.65 | 0.78 / 0.63 | 0.67 / 0.49 | 0.59 / 0.57 | 0.81 / 0.74 |
+| `call_4k` | 0.06 | never ≥ 0.5 | never ≥ 0.5 | 0.70 / 0.02 | 0.48 / 0.00 | never ≥ 0.5 | never ≥ 0.5 |
+| `pilot_720p` | 0.58 | 0.83 / 0.87 | 0.82 / 0.86 | 0.81 / 0.86 | 0.73 / 0.80 | 0.73 / 0.77 | 0.85 / 0.91 |
+| `pilot_1080p` | 0.36 | 0.77 / 0.73 | 0.79 / 0.70 | 0.80 / 0.69 | 0.68 / 0.54 | 0.64 / 0.62 | 0.84 / 0.77 |
+| `pilot_4k` | 0.08 | 0.71 / 0.39 | 0.71 / 0.39 | 0.77 / 0.29 | 0.50 / 0.21 | 0.73 / 0.72 | 0.73 / 0.36 |
+| **mean of 8 (no `call_4k`)** | 0.60 | **0.85 / 0.81** | 0.85 / 0.81 | 0.85 / 0.79 | 0.77 / 0.73 | 0.78 / 0.80 | **0.88 / 0.83** |
+
+- **When the networks predict "supported", they are right 85% of the time** (88% with past throughput). Predicting "supported" for every second would be right 60% of the time on average.
+- **Precision has to be read against the share of 1s.** For 720p streaming every model, including "always yes", reaches 0.98. The gain over the share of 1s is large only for the labels that go either way, e.g. 1080p calls (0.77 against 0.38).
+- **At one threshold, precision does not separate the GRU, the CNN and XGBoost** (all 0.85). The GRU's lead shows in recall (0.81 against 0.79), and XGBoost has slightly higher precision and lower recall on the rare labels. Precision and recall trade off through the threshold, which is why the models are ranked by AUROC (all thresholds) and Brier skill (the probabilities themselves).
+- **0.5 is the wrong threshold for rare labels.** The networks never give `call_4k` (6% are 1) a probability of 0.5, and for `pilot_4k` (8%) the GRU's recall is 0.39 against persistence's 0.72, although the GRU's AUROC is higher (0.939 against 0.847). A deployment would pick a threshold per application: higher for remote piloting, where a wrong "supported" is the costly error (at 1080p, 23% of the GRU's "supported" are wrong; 16% with past throughput), lower where a missed opportunity costs more.
 
 ### Which inputs matter
 
@@ -240,7 +262,17 @@ Always tested on the Salzburg + Berlin test drives (`experiments.py datasets`). 
 
 - **Longer history helps up to about 30–40 s, then levels off:** from 5 to 40 s, GRU AUROC rises by 0.055. Information about the next 20 s is therefore spread over the last half-minute of measurements, not contained in the latest few seconds.
 - **The gain is all in Salzburg** (0.80 → 0.91); in Berlin, 5 s already gives 0.84 and more history adds nothing. This matches how fast the signal changes in each dataset: the correlation of SINR with itself 10 s later is 0.70 in Berlin but 0.47 in Salzburg (`dataset.py`). In Berlin the current signal already says much about the coming seconds; in Salzburg it changes faster, and a longer window gives the models more to go on. Which pattern in the longer window the models use is not identified.
-- **The GRU keeps gaining a little up to 60 s (0.920); the CNN peaks at 40 s.** The difference from 40 s is about the size of the spread between seeds, so the default stays at 40 s, which the hyperparameter search chose on validation data. Windows longer than 60 s would need a longer `--warmup`, which drops the first minute of every drive from the data.
+- **Which architecture is better depends on the window length.** `bootstrap.py`, GRU − CNN, 95% intervals over the test drives:
+
+  | Window | GRU − CNN AUROC | Better |
+  |---|---|---|
+  | 5 s | −0.005 [−0.009, −0.002] | CNN (also lower Brier score) |
+  | 10 s | −0.003 [−0.013, +0.003] | neither |
+  | 40 s | +0.004 [+0.002, +0.008] | GRU |
+  | 60 s | +0.011 [+0.004, +0.022] | GRU (also lower Brier score) |
+
+  The GRU's lead grows with the window, and the CNN stops improving after 40 s. The CNN does see the whole window (after its four conv + pool blocks each output covers about 68 s), but it halves the time resolution in every block and then averages over time, while the GRU updates one state second by second. That this loss of time order is why the CNN falls behind on long windows is a hypothesis these runs do not test. Either way the largest architecture gap (0.011) is smaller than what past throughput adds (+0.03), and with past throughput the two are equal (0.947 against 0.946).
+- **The default stays at 40 s**, which the hyperparameter search chose on validation data; 60 s gains 0.003 for the GRU. Windows longer than 60 s would need a longer `--warmup`, which drops the first minute of every drive from the data.
 
 ### How the networks are trained
 
