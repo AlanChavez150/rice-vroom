@@ -245,6 +245,57 @@ Always tested on the Salzburg + Berlin test drives (`experiments.py datasets`). 
 - **They do benefit from the others.** Vienna's own model is near guessing (0.53), but a model trained on all five reaches 0.85 on Vienna, and 0.64 when Vienna's data is left out. So both the other datasets and Vienna's own data contribute. Vienna's 9 training drives were logged in parallel, so they contain few independent examples, which is consistent with its own model failing.
 - **Each capacity dataset is needed for itself.** Against training on all five, leaving out Salzburg drops Salzburg from 0.91 to 0.64, and leaving out Berlin drops Berlin from 0.89 to 0.61.
 
+### Why some datasets suit the task and others do not
+
+Each point gives the measurement, then what it implies. Correlations are Spearman rank correlations between SINR and downlink throughput in the same second, over all drives of a dataset; AUROCs are the GRU's on streaming labels, trained and tested on the same dataset (different drives).
+
+**1. A dataset is learnable only if throughput follows the radio signal.**
+
+| | Salzburg | Berlin | Irish | Vienna | NordicDat |
+|---|---|---|---|---|---|
+| SINR–throughput correlation | 0.78 | 0.61 | 0.03 | 0.21 | 0.19 |
+| In-dataset AUROC | 0.93 | 0.90 | 0.61 | 0.53 | 0.48 |
+
+The two datasets with a high correlation are the two the model learns; the three with a low one score near guessing (0.5). The model predicts throughput from radio readings, so where throughput does not depend on them, there is nothing to learn.
+
+**2. In Vienna, the upload phases cause the weak correlation.** Over all seconds it is 0.21; over the download-phase seconds only (download throughput ≥ upload, 58% of rows) it is 0.38. Same drives and phones, only the upload seconds removed. When the test is not downloading at full rate, low throughput says nothing about the link, so those labels describe the test schedule. Filtering does not rescue Vienna, though: a 20 s label needs 20 s of download phase, which only 3 of its 17 drives have, and their labels are 91–99% 1s (`runs/labels/vienna_download/`).
+
+**3. In Irish and Vienna, most seconds carry almost no traffic.**
+
+| Downlink throughput (Mbps) | Salzburg | Berlin | NordicDat | Irish | Vienna |
+|---|---|---|---|---|---|
+| Median | 34 | 39 | 36 | 0.6 | 3.7 |
+| Mean | 41 | 50 | 60 | 13.5 | 45.5 |
+
+In Salzburg and Berlin the median is close to the mean; in Irish and Vienna most seconds are near 0 with occasional bursts. There, a label of 0 usually means nothing was being downloaded, not that the link was bad.
+
+**4. The relation is weaker on 5G.**
+
+| Correlation | 4G seconds | 5G seconds |
+|---|---|---|
+| NordicDat | 0.36 | 0.03 |
+| Vienna, download phases | 0.45 | 0.25 |
+| Irish, download drives | 0.29 | 0.12 |
+
+5G is weaker in all three datasets that have it; Salzburg and Berlin are 4G only. The results here therefore hold for 4G; whether radio readings predict 5G throughput is not answered by these data.
+
+**5. In NordicDat, each drive has its own throughput level.** The spread of drive averages divided by the average spread within a drive is 1.80 in NordicDat and 0.34 in Salzburg. A NordicDat test drive often looks unlike any training drive, so even a good model generalises poorly to it.
+
+**6. Adding the weak datasets to training hurts.**
+
+| Trained on | Tested on | AUROC |
+|---|---|---|
+| Salzburg | Berlin | 0.87 |
+| all except Berlin | Berlin | 0.61 |
+| Salzburg + Berlin | Salzburg | 0.896 |
+| all five | Salzburg | 0.868 |
+
+They do not just add noise; they teach a different relation between signal and throughput. Datasets should be checked before they are combined.
+
+**7. What does not explain the differences.** Label balance: the label variance p(1−p) is 0.12–0.18 in every dataset. Input variety: the spread of RSRP is 10.6–14.1 dB in every dataset. What differs is how the data were measured (full-rate tests or not, 4G or 5G), not how much or how varied it is.
+
+**Conclusion.** Use datasets whose throughput was measured with full-rate tests and follows the radio signal: here Salzburg and Berlin. Checks 1, 3 and 5 take seconds on the raw data, before any training.
+
 ### How much history is needed
 
 `experiments.py windows`: windows of 5 to 60 s, all tested on the same seconds (`--warmup 60`). Test AUROC (Brier skill):
