@@ -103,7 +103,7 @@ class GRUNet(nn.Module):
         hidden_size: int = 48,
         num_layers: int = 2,
         fc_hidden: int = 64,
-        dropout: float = 0.5,
+        dropout: float = 0.2,
         pool: str = "last",
         nested: bool = False,
     ) -> None:

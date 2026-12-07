@@ -1,0 +1,5 @@
+# VROOM
+ELEC 576 Final project by Alan Chavez (team captain), Volodymyr Vizitiv, and Caroline Spindel
+
+## Abstract
+Wireless connectivity for user equipment (UEs) on or a part of mobile vehicles has evolved from early mobile radio systems (``0G" and car phones) to modern 4G LTE and 5G NR cellular networks. These networks continuously report link quality indicators that can provide insight into current connectivity conditions. We leverage these measurements to develop VROOM (Vehicular Reliability Outlook from Observed Measurements), a machine learning framework for predicting future application reliability. We investigate whether three applications -- video streaming, remote driving, and video calling  -- can be sustained across three quality-of-service (QoS) levels. For each application and QoS level, VROOM outputs a confidence score estimating the likelihood of uninterrupted operation over the next 20 seconds. We evaluate two neural network architectures, comparing their performance against conventional non-deep-learning baseline methods.
