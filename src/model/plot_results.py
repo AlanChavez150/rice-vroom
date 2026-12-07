@@ -281,20 +281,30 @@ def plot_applications(runs: pd.DataFrame, output: Path, run_root: Path) -> None:
     table = pd.DataFrame(rows).groupby(["output", "model"], sort=False).mean()
     table.round(3).to_csv(output.with_suffix(".csv"))
 
-    fig, ax = plt.subplots(figsize=(8, 5))
-    y = np.arange(len(LABELS))[::-1]
-    for offset, model in zip((0.24, 0.08, -0.08, -0.24), ("gru", "cnn", "xgb", "persist")):
+    per_seed = pd.DataFrame(rows).groupby(["output", "model"], sort=False)["accuracy"].agg(["min", "max"])
+    floor = 0.65  # the labels range from 0.69 to 0.98; from 0 the differences between models would not show
+    models = ["gru", "cnn", "xgb", "persist"]
+    fig, ax = plt.subplots(figsize=(11, 4.6))
+    x = np.arange(len(LABELS))
+    width = 0.2
+    for k, model in enumerate(models):
+        offset = (k - (len(models) - 1) / 2) * width
         values = table.xs(model, level="model").reindex(LABELS)["accuracy"]
-        ax.plot(values, y + offset, "o", color=COLORS[model], markersize=8, markeredgecolor="white", markeredgewidth=1.5,
-                label=NAMES[model])
+        spread_ = per_seed.xs(model, level="model").reindex(LABELS)
+        ax.bar(x + offset, values - floor, bottom=floor, width=width - 0.03, color=COLORS[model], label=NAMES[model],
+               edgecolor="white", linewidth=1)
+        ax.vlines(x + offset, spread_["min"], spread_["max"], color=TEXT, linewidth=1)
     rates = table.xs("gru", level="model").reindex(LABELS)["positive_rate"]
-    ax.set_yticks(y, [f"{label.replace('_', ' ')}  ({rate:.0%} are 1)" for label, rate in zip(LABELS, rates)])
-    ax.set_xlabel("test accuracy, Salzburg + Berlin (networks and XGBoost: radio inputs)", color=MUTED)
-    ax.legend(frameon=False, fontsize=9, loc="lower left")
-    style(ax)
-    for yi in y[:-1]:
-        ax.axhline(yi - 0.5, color=GRID, linewidth=0.8)
-    ax.set_title("By application and resolution", loc="left", fontsize=11, color=TEXT)
+    ax.set_xticks(x, [f"{label.replace('_', ' ')}\n{rate:.0%} are 1" for label, rate in zip(LABELS, rates)],
+                  fontsize=8.5)
+    for xi in x[:-1]:
+        ax.axvline(xi + 0.5, color=GRID, linewidth=0.8)
+    ax.set_ylim(floor, 1.0)
+    ax.set_ylabel("test accuracy, Salzburg + Berlin", color=MUTED)
+    ax.legend(frameon=False, fontsize=9, ncols=4, loc="lower left", bbox_to_anchor=(0, 1.0))
+    style(ax, "y")
+    ax.set_title(f"By application and resolution  (the axis starts at {floor}; networks and XGBoost: radio inputs)",
+                 loc="left", fontsize=11, color=TEXT, pad=26)
     save(fig, output)
 
 
