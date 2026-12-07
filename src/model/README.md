@@ -38,6 +38,8 @@ Trained models, logs and plots go to `runs/`, which git ignores. Run any script 
 | `loss_study.py` | cost-weighted loss against a raised threshold (`loss.md`, `loss.png`) |
 | `plot_throughput.py` | downlink throughput of each dataset, per second and per drive (`throughput.png`) |
 | `bootstrap.py` | 95% interval for the difference between two models, resampling test drives |
+| `plot_networks.py` | diagrams of the two networks (`arch_gru`, `arch_cnn`, `arch_both`, as .png and .pdf) |
+| `poster.py` | poster versions of the figures in `results/figures/poster/`: larger text, one value per model, persistence called "Naive", and `models.png` in place of the results table |
 
 ## How the data is used
 
@@ -77,6 +79,10 @@ The two networks have about the same number of parameters on purpose, so that th
 - **Pooling over time** makes the head independent of the window length, so the same network works for windows of 5 to 60 s. Mean and maximum lose the order of the remaining steps; the last step keeps the most recent part of the window apart.
 
 **The GRU** (`GRUNet`, 26 k parameters) reads the same 40 × 8 window one second at a time. Two stacked GRU layers of 48 units carry a hidden state from second to second, with dropout 0.5 between them. The second layer's state after the last second is passed to the same head as the CNN's: Linear(48→64) → ReLU → Dropout(0.5) → Linear(64→9). A GRU layer has 3 gates, each with input and hidden weights and two biases: layer 1 has 3 × 48 × (8 + 48) + 2 × 3 × 48 = 8,352 parameters, layer 2 3 × 48 × (48 + 48) + 288 = 14,112, the head 3,721; 26,185 in all.
+
+![The GRU and the 1D CNN, with the shape after every layer](../../results/figures/arch_both.png)
+
+`plot_networks.py` draws this from the models themselves: the layer sizes, shapes and parameter counts are read from `GRUNet` and `CNN1D` built with the defaults. The number of sheets in each CNN feature map is only a picture; the size is printed under it.
 
 The other defaults of `train.py` come from a random search over 16 settings per network, chosen by validation loss (`experiments.py tune`; the ones that differ per model are in `TUNED` in `train.py`), and were checked one at a time afterwards (see "Hyperparameters"). The main options:
 
@@ -125,13 +131,17 @@ Each setting runs with seeds 1 and 2 (`--seeds`) and is tested on the Salzburg +
 .venv/bin/python src/model/tables.py                  # tables in results/tables/ (kept in git)
 .venv/bin/python src/model/loss_study.py              # loss.md and loss.png
 .venv/bin/python src/model/plot_throughput.py         # throughput.png
+.venv/bin/python src/model/plot_networks.py           # arch_gru, arch_cnn, arch_both (.png and .pdf)
+.venv/bin/python src/model/poster.py                  # poster versions of the figures, in results/figures/poster/
 .venv/bin/python src/model/bootstrap.py runs/experiments/runs/gru_s1 runs/experiments/runs/gru_s2 \
     --vs runs/experiments/runs/xgb_s1 runs/experiments/runs/xgb_s2   # is the GRU really better than XGBoost?
 
 # learning curves with short epochs (20,000 windows each), so that the curves have enough points
-for m in cnn gru; do .venv/bin/python src/model/train.py -m $m --epochs 400 --windows-per-epoch 20000 \
-    --patience 80 --seed 1 --track-test -o runs/short_epochs/$m; done
-.venv/bin/python src/model/plot_history.py runs/short_epochs/cnn runs/short_epochs/gru \
+.venv/bin/python src/model/train.py -m cnn --epochs 400 --windows-per-epoch 20000 --patience 80 --seed 1 \
+    --track-test -o runs/short_epochs/cnn_3blocks_16
+.venv/bin/python src/model/train.py -m gru --epochs 400 --windows-per-epoch 20000 --patience 80 --seed 1 \
+    --track-test -o runs/short_epochs/gru_48units
+.venv/bin/python src/model/plot_history.py runs/short_epochs/cnn_3blocks_16 runs/short_epochs/gru_48units \
     --titles "1D CNN, 16-32-64 filters" "GRU, 2 x 48 units" -o results/figures/loss_curves_26k.png
 ```
 
