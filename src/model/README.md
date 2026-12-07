@@ -248,7 +248,7 @@ Short epochs (20,000 windows each), seed 1. The loss is the cross-entropy the ne
 
 ### By application and resolution
 
-From the `compare` runs (`results/figures/applications.csv`). Test accuracy on Salzburg + Berlin, radio inputs (persistence: past throughput):
+From the `compare` runs (`results/figures/accuracy_by_label.csv`). Test accuracy on Salzburg + Berlin, radio inputs (persistence: past throughput):
 
 | Label | Share that are 1 | GRU | 1D CNN | XGBoost | Persistence |
 |---|---|---|---|---|---|
@@ -262,7 +262,7 @@ From the `compare` runs (`results/figures/applications.csv`). Test accuracy on S
 | `pilot_1080p` | 36% | 0.823 | 0.824 | **0.830** | 0.743 |
 | `pilot_4k` | 8% | 0.940 | 0.941 | 0.934 | **0.956** |
 
-![Accuracy per application and resolution](../../results/figures/applications.png)
+![Accuracy per application and resolution](../../results/figures/accuracy_by_label.png)
 
 - **Where the answer is almost always the same, accuracy cannot separate the models.** For 720p streaming (98% are 1) and 4K calls (6%), every model, persistence included, is within 0.002 of the others: saying the common answer is already 94–98% right.
 - **The models differ on the labels that go either way**: 4K streaming, 720p calls and 720p piloting, where the networks are 0.01–0.02 ahead of XGBoost and 0.09–0.12 ahead of persistence.
