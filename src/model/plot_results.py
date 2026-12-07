@@ -32,7 +32,7 @@ from schema import DATASETS, LABELS  # noqa: E402
 
 # One colour per model in every figure (categorical slots of the reference palette, in order).
 COLORS = {"gru": "#257de0", "cnn": "#f47230", "xgb": "#00b894", "logreg": "#f2a600", "persist": "#ee7fac"}
-NAMES = {"gru": "GRU", "cnn": "1D CNN", "xgb": "XGBoost", "logreg": "Logistic regression", "persist": "Persistence"}
+NAMES = {"gru": "GRU", "cnn": "1D CNN", "xgb": "XGBoost", "logreg": "Logistic regression", "persist": "Naive"}
 TEXT, MUTED, GRID = "#191919", "#666666", "#e7e7e7"
 BLUES = LinearSegmentedColormap.from_list("blues", ["#cce3fd", "#84b9f3", "#257de0", "#1757ac", "#0e3d7e"])
 
@@ -124,7 +124,7 @@ def plot_inputs(runs: pd.DataFrame, output: Path, run_root: Path) -> None:
             ax.annotate(f"{value:.3f}", (xi, top), xytext=(0, 3), textcoords="offset points", ha="center",
                         fontsize=7, color=MUTED)
     baseline_lines(ax, {f"XGBoost, radio\n{references['xgb']:.3f}": references["xgb"],
-                        f"Persistence, past\nthroughput {references['persist']:.3f}": references["persist"]})
+                        f"Naive, past\nthroughput {references['persist']:.3f}": references["persist"]})
     ax.set_xticks(x, [label.get(s, s.replace("radio-", "radio\nwithout ")) for s in settings], fontsize=8.5)
     ax.set_ylim(floor, 0.915)
     ax.set_ylabel("test accuracy, Salzburg + Berlin", color=MUTED)
@@ -225,7 +225,7 @@ def plot_windows(runs: pd.DataFrame, output: Path, run_root: Path) -> None:
         ax.plot(own.index, own["mean"], color=COLORS[model], linewidth=2, marker="o", markersize=8,
                 markeredgecolor="white", markeredgewidth=1.5, label=NAMES[model])
     persist = compare.groupby("name")["test_accuracy"].mean()["persist"]
-    baseline_lines(ax, {f"Persistence\n{persist:.3f}": persist})
+    baseline_lines(ax, {f"Naive\n{persist:.3f}": persist})
     ax.set_xticks(sorted(runs["window"].unique()))
     ax.set_xlabel("seconds of history the model sees", color=MUTED)
     ax.set_ylabel("test accuracy, Salzburg + Berlin", color=MUTED)

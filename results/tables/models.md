@@ -7,4 +7,4 @@
 | GRU | radio + past throughput | 26 k | 0.906 [0.905, 0.907] | 0.947 |
 | 1D CNN | radio + past throughput | 27 k | 0.905 [0.905, 0.905] | 0.947 |
 | XGBoost | radio + past throughput | – | 0.905 [0.905, 0.905] | 0.945 |
-| Persistence | past throughput | – | 0.832 [0.832, 0.832] | 0.721 |
+| Naive | past throughput | – | 0.832 [0.832, 0.832] | 0.721 |
