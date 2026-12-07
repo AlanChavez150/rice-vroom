@@ -38,8 +38,8 @@ Trained models, logs and plots go to `runs/`, which git ignores. Run any script 
 | `loss_study.py` | cost-weighted loss against a raised threshold (`loss.md`, `loss.png`) |
 | `plot_throughput.py` | downlink throughput of each dataset, per second and per drive (`throughput.png`) |
 | `bootstrap.py` | 95% interval for the difference between two models, resampling test drives |
-| `plot_networks.py` | diagrams of the two networks (`arch_gru`, `arch_cnn`, `arch_both`, as .png and .pdf), detailed in `results/figures/` and compact with large text in `results/figures/for_poster/` |
-| `poster.py` | poster versions of the figures in `results/figures/for_poster/`: larger text, one value per model, and `models.png`, one accuracy bar per model; the README shows these |
+| `plot_networks.py` | diagrams of the two networks (`arch_gru`, `arch_cnn`, `arch_both`, as .png and .pdf): detailed in `results/figures/`, and for the poster in `results/figures/poster_column/` (large text, each network on two rows, about 9 in wide) |
+| `poster.py` | poster versions of the figures in `results/figures/poster_column/`: one panel per figure, each one poster column wide (about 6.4 in) with large text, one value per model, and `models.png`, one accuracy bar per model; the README shows these |
 
 ## How the data is used
 
@@ -80,9 +80,9 @@ The two networks have about the same number of parameters on purpose, so that th
 
 **The GRU** (`GRUNet`, 26 k parameters) reads the same 40 × 8 window one second at a time. Two stacked GRU layers of 48 units carry a hidden state from second to second, with dropout 0.5 between them. The second layer's state after the last second is passed to the same head as the CNN's: Linear(48→64) → ReLU → Dropout(0.5) → Linear(64→9). A GRU layer has 3 gates, each with input and hidden weights and two biases: layer 1 has 3 × 48 × (8 + 48) + 2 × 3 × 48 = 8,352 parameters, layer 2 3 × 48 × (48 + 48) + 288 = 14,112, the head 3,721; 26,185 in all.
 
-![The GRU and the 1D CNN, with the shape after every layer](../../results/figures/for_poster/arch_both.png)
+<p><img src="../../results/figures/poster_column/arch_gru.png" alt="The GRU, with the shape after every layer" width="49%"> <img src="../../results/figures/poster_column/arch_cnn.png" alt="The 1D CNN, with the shape after every layer" width="49%"></p>
 
-`plot_networks.py` draws this from the models themselves: the layer sizes, shapes and parameter counts are read from `GRUNet` and `CNN1D` built with the defaults. The number of sheets in each CNN feature map is only a picture; the size is printed under it. This is the compact poster version; `results/figures/arch_both.png` also shows each block's layers separately, the input rows and the training noise.
+`plot_networks.py` draws this from the models themselves: the layer sizes, shapes and parameter counts are read from `GRUNet` and `CNN1D` built with the defaults. The number of sheets in each CNN feature map is only a picture; the size is printed under it. These are the poster versions; `results/figures/arch_both.png` also shows each block's layers separately, the input rows and the training noise.
 
 The other defaults of `train.py` come from a random search over 16 settings per network, chosen by validation loss (`experiments.py tune`; the ones that differ per model are in `TUNED` in `train.py`), and were checked one at a time afterwards (see "Hyperparameters"). The main options:
 
@@ -131,8 +131,8 @@ Each setting runs with seeds 1 and 2 (`--seeds`) and is tested on the Salzburg +
 .venv/bin/python src/model/tables.py                  # tables in results/tables/ (kept in git)
 .venv/bin/python src/model/loss_study.py              # loss.md and loss.png
 .venv/bin/python src/model/plot_throughput.py         # throughput.png
-.venv/bin/python src/model/plot_networks.py           # arch_gru, arch_cnn, arch_both (.png and .pdf), also in for_poster/
-.venv/bin/python src/model/poster.py                  # poster versions of the figures, in results/figures/for_poster/
+.venv/bin/python src/model/plot_networks.py           # arch_gru, arch_cnn, arch_both (.png and .pdf), also in poster_column/
+.venv/bin/python src/model/poster.py                  # poster versions of the figures, in results/figures/poster_column/
 .venv/bin/python src/model/bootstrap.py runs/experiments/runs/gru_s1 runs/experiments/runs/gru_s2 \
     --vs runs/experiments/runs/xgb_s1 runs/experiments/runs/xgb_s2   # is the GRU really better than XGBoost?
 
@@ -187,7 +187,7 @@ Trained on Salzburg + Berlin, tested on their test drives, 20 s look-ahead; mean
 | 1D CNN | radio + past DL throughput | 27 k | 0.905 | 0.913 | 0.890 | 0.947 |
 | GRU | radio + past DL throughput | 26 k | **0.906** [0.905, 0.907] | 0.914 | 0.890 | 0.947 |
 
-![Test accuracy of each model: naive rule (past throughput), logistic regression (radio), and XGBoost, 1D CNN and GRU with radio + past DL throughput](../../results/figures/for_poster/models.png)
+![Test accuracy of each model: naive rule (past throughput), logistic regression (radio), and XGBoost, 1D CNN and GRU with radio + past DL throughput](../../results/figures/poster_column/models.png)
 
 The bars: the naive rule, logistic regression (radio), and the best XGBoost, 1D CNN and GRU (radio + past DL throughput), mean of the seeds.
 
@@ -200,7 +200,7 @@ The bars: the naive rule, logistic regression (radio), and the best XGBoost, 1D 
 
 ### Learning curves
 
-![Train, validation and test loss of the CNN and GRU at 26 k parameters](../../results/figures/for_poster/loss_curves_26k.png)
+<p><img src="../../results/figures/poster_column/loss_curves_cnn.png" alt="Learning curves of the 1D CNN" width="49%"> <img src="../../results/figures/poster_column/loss_curves_gru.png" alt="Learning curves of the GRU" width="49%"></p>
 
 Short epochs (20,000 windows each), seed 1. The loss is the cross-entropy the networks are trained on.
 
@@ -229,7 +229,7 @@ Short epochs (20,000 windows each), seed 1. The loss is the cross-entropy the ne
 | **~26 k (default)** | **2 × 48 units** | **0.886** | **16-32-64** | **0.886** | −0.001 |
 | ~94 k | 2 × 96 units | 0.887 | 36-72-144 | 0.884 | −0.003 |
 
-![Accuracy against the number of parameters](../../results/figures/for_poster/sizes.png)
+![Accuracy against the number of parameters](../../results/figures/poster_column/sizes.png)
 
 - **Accuracy grows with size up to about 13–26 k parameters, then stops.** From 0.5 k to 26 k the GRU gains 0.037; from 26 k to 93 k it gains 0.0005 [−0.0017, +0.0027], nothing. That is why the defaults are 26 k.
 - **The CNN is better when the networks are small** (+0.008 [+0.006, +0.011] at 0.5 k, +0.003 [+0.000, +0.005] at 7 k), they tie from 13 k to 26 k, and only at 94 k is the GRU ahead (+0.003 [+0.001, +0.005]). The earlier finding that the GRU beats the CNN came from comparing a 93 k GRU with a 160 k CNN, both past the point where size helps.
@@ -276,7 +276,7 @@ From the `compare` runs (`results/figures/accuracy_per_label.csv`). Test accurac
 | `pilot_1080p` | 36% | 0.823 | 0.824 | **0.830** | 0.743 |
 | `pilot_4k` | 8% | 0.940 | 0.941 | 0.934 | **0.956** |
 
-![Accuracy per application and resolution](../../results/figures/for_poster/accuracy_by_label.png)
+![Accuracy per application and resolution](../../results/figures/poster_column/accuracy_by_label.png)
 
 - **Where the answer is almost always the same, accuracy cannot separate the models.** For 720p streaming (98% are 1) and 4K calls (6%), every model, the naive one included, is within 0.002 of the others: saying the common answer is already 94–98% right.
 - **The models differ on the labels that go either way**: 4K streaming, 720p calls and 720p piloting, where the networks are 0.01–0.02 ahead of XGBoost and 0.09–0.12 ahead of the naive rule.
@@ -319,7 +319,7 @@ A false "supported" (the model says the application will work, and it does not) 
 
 The CNN gives the same picture (k = 5: 0.107 false "supported" for both remedies).
 
-![False "supported" against missed opportunities](../../results/figures/for_poster/loss.png)
+<p><img src="../../results/figures/poster_column/loss_gru.png" alt="GRU: false supported against missed" width="49%"> <img src="../../results/figures/poster_column/loss_cnn.png" alt="1D CNN: false supported against missed" width="49%"></p>
 
 - **The weighted loss gives nothing that a raised threshold does not.** Every model trained with cost k lands on the plain model's trade-off curve, next to the point the threshold k / (k + 1) gives. This is what theory predicts when the probabilities are calibrated: weighting the 0s by k turns a probability p into p / (p + k (1 − p)), which crosses 0.5 exactly where p crosses k / (k + 1). Plain cross-entropy already learns usable probabilities, so the cost of an error belongs in the threshold, not in the training.
 - **The threshold is the better place for it.** It needs no retraining, one model serves every application with its own threshold (strict for remote piloting, loose for streaming), and the probabilities stay calibrated.
@@ -342,7 +342,7 @@ The CNN gives the same picture (k = 5: 0.107 false "supported" for both remedies
 | *XGBoost, radio* | 0.882 | | 0.902 | |
 | *naive (rule on past throughput)* | 0.832 | | 0.721 | |
 
-![Input ablation](../../results/figures/for_poster/inputs.png)
+![Input ablation](../../results/figures/poster_column/inputs.png)
 
 - **Leaving out one radio indicator costs 0.003–0.009 accuracy, and the cost follows how much the indicator duplicates the others.** Rank correlations between the indicators (Salzburg / Berlin): RSSI–RSRP 0.89 / 0.96, SINR–RSRP 0.72 / 0.72, RSRQ–RSRP 0.61 / 0.39. RSSI is nearly a copy of RSRP and costs least to remove (−0.003); RSRP, RSRQ and SINR each cost about 0.008. RSSI is also missing in 46% of Salzburg's seconds and hidden in 30% of training windows (`--rssi-mask`).
 - **Radio alone and past throughput alone reach about the same accuracy (0.886 and 0.882, GRU); together they reach 0.906.** If the two inputs carried the same information, combining them would not help, so each carries information the other lacks. What that information is (for example, cell load in the throughput) is not measured in these datasets.
@@ -378,9 +378,9 @@ Always tested on the Salzburg + Berlin test drives (`experiments.py datasets`). 
 | Vienna | 17 | 57 | 0.53 / 0.53 | 0.21 | 12% | 3.6 Mbps |
 | NordicDat | 129 | 25 | 0.46 / 0.63 | 0.19 | 51% | 36 Mbps |
 
-![Train on one dataset or a mix, test on each](../../results/figures/for_poster/generalize.png)
+<p><img src="../../results/figures/poster_column/generalize_gru.png" alt="GRU: train on one dataset or a mix, test on each" width="49%"> <img src="../../results/figures/poster_column/generalize_cnn.png" alt="1D CNN: train on one dataset or a mix, test on each" width="49%"></p>
 
-![Learnability against SINR-throughput correlation](../../results/figures/for_poster/learnability.png)
+![Learnability against SINR-throughput correlation](../../results/figures/poster_column/learnability.png)
 
 - **Irish, Vienna and NordicDat cannot be learned even on their own data** (streaming AUROC 0.46–0.67, against 0.89–0.93), and their in-dataset AUROC follows how closely throughput follows SINR (rank correlation 0.03–0.21, against 0.61–0.78; second figure). The labels are computed from throughput, so where throughput does not follow the radio signal, no radio-based model can predict them. `dataset.py` measures two contributing causes:
   - *Throughput that is not capacity.* The data documentation (`data/unlabelled/README.md`) lists only Salzburg, Berlin's full-rate tests and the Irish download drives as saturating the link. Restricted to 4G seconds, where 5G plays no role, the correlation is still only 0.03 (Irish), 0.24 (Vienna) and 0.36 (NordicDat).
@@ -396,7 +396,7 @@ Always tested on the Salzburg + Berlin test drives (`experiments.py datasets`). 
 
 `plot_throughput.py`: downlink throughput per second (left) and the median of each drive (right).
 
-![Downlink throughput per second and per drive](../../results/figures/for_poster/throughput.png)
+<p><img src="../../results/figures/poster_column/throughput_per_second.png" alt="Downlink throughput per second" width="49%"> <img src="../../results/figures/poster_column/throughput_per_drive.png" alt="Median downlink throughput per drive" width="49%"></p>
 
 - **In Irish and Vienna the link was mostly not loaded.** Half of Irish's seconds are below 0.6 Mbps (a third are idle) and half of Vienna's below 3.7 Mbps, against about 35 Mbps in Salzburg, Berlin and NordicDat. There, a label of 0 usually means nothing was being downloaded, not that the link was bad: these measurements are not stress tests.
 - **Salzburg's drives are alike, NordicDat's are not.** Salzburg's 501 drive medians sit in a narrow band around 30 Mbps; NordicDat's 129 spread over three orders of magnitude, from below 0.1 to 200 Mbps. A NordicDat test drive often looks unlike any training drive.
@@ -470,7 +470,7 @@ They do not just add noise; they teach a different relation between signal and t
 
 The naive rule, which does not depend on the window, is right 0.832.
 
-![Accuracy against window length](../../results/figures/for_poster/windows.png)
+![Accuracy against window length](../../results/figures/poster_column/windows.png)
 
 - **Longer history helps up to about 40 s, then levels off:** from 5 to 40 s, GRU accuracy rises by 0.032. Information about the next 20 s is therefore spread over the last half-minute of measurements, not contained in the latest few seconds.
 - **The gain is all in Salzburg** (0.854 → 0.898); in Berlin, 5 s already gives 0.858 and more history adds nothing. This matches how fast the signal changes in each dataset: the correlation of SINR with itself 10 s later is 0.70 in Berlin but 0.47 in Salzburg (`dataset.py`). In Berlin the current signal already says much about the coming seconds; in Salzburg it changes faster, and a longer window gives the models more to go on.
@@ -501,7 +501,7 @@ None of these changes the GRU by more than 0.002, about the difference between t
 | 10 s | 0.894 (0.921) | 0.894 (0.921) | **0.895** (0.916) | 0.865 (0.763) |
 | 20 s (default) | **0.886** (0.913) | **0.886** (0.911) | 0.882 (0.902) | 0.832 (0.721) |
 
-![Accuracy and AUROC against look-ahead](../../results/figures/for_poster/lookahead.png)
+<p><img src="../../results/figures/poster_column/lookahead_accuracy.png" alt="Accuracy against look-ahead" width="49%"> <img src="../../results/figures/poster_column/lookahead_auroc.png" alt="AUROC against look-ahead" width="49%"></p>
 
 - **Shorter look-aheads give higher scores** (GRU accuracy 0.904 at 5 s, 0.886 at 20 s). Part of this comes from the labels themselves: a shorter stretch is more often good (e.g. 72% → 89% of `stream_4k` labels).
 - **5 s ahead, the naive rule is the most accurate** (0.910 against 0.905), although it ranks worse (AUROC 0.81 against 0.93): the next 5 s are usually like the last 5 s. By 10 s it falls 0.03 behind the models, and by 20 s 0.054. The learned models pay off when the prediction has to hold for longer.
