@@ -3,7 +3,7 @@
     python src/model/poster.py
 
 Reads the same runs as plot_results.py, loss_study.py, plot_throughput.py and plot_history.py, and writes to
-results/figures/poster/ at 300 dpi:
+results/figures/for_poster/ at 300 dpi:
 
     models.png             one accuracy bar per model: naive rule, logistic regression, and XGBoost, 1D CNN and GRU
                            with past downlink throughput (the best inputs); replaces the results table
@@ -39,17 +39,17 @@ from plot_results import BLUES, COLORS, GRID, MUTED, TEXT, add_accuracy, existin
 from schema import DATASETS, LABELS  # noqa: E402
 from tables import run_scores  # noqa: E402
 
-OUT = PROJECT_ROOT / "results" / "figures" / "poster"
+OUT = PROJECT_ROOT / "results" / "figures" / "for_poster"
 ROOT = PROJECT_ROOT / "runs" / "experiments"
 RUNS = ROOT / "runs"
 NAMES = {"gru": "GRU", "cnn": "1D CNN", "xgb": "XGBoost", "logreg": "Logistic regression", "persist": "Naive"}
 DATASET_NAMES = {"salzburg": "Salzburg", "berlin": "Berlin", "nordicdat": "NordicDat", "irish": "Irish",
                  "vienna": "Vienna"}
-SMALL = 11  # annotations; everything else uses the rcParams below
+SMALL = 14  # annotations; everything else uses the rcParams below
 
 plt.rcParams.update({
-    "font.size": 13, "axes.titlesize": 14, "axes.labelsize": 13, "xtick.labelsize": 12, "ytick.labelsize": 12,
-    "legend.fontsize": 12, "axes.titlelocation": "left", "axes.titlecolor": TEXT, "axes.labelcolor": MUTED,
+    "font.size": 17, "axes.titlesize": 18, "axes.labelsize": 17, "xtick.labelsize": 16, "ytick.labelsize": 16,
+    "legend.fontsize": 16, "axes.titlelocation": "left", "axes.titlecolor": TEXT, "axes.labelcolor": MUTED,
     "legend.frameon": False, "lines.linewidth": 2.5, "lines.markersize": 9,
 })
 
@@ -103,7 +103,7 @@ def plot_models() -> None:
     bars = [("persist", "persist", "Naive"), ("logreg", "logreg", "Logistic\nregression"),
             ("xgb_radio+dl", "xgb", "XGBoost"), ("cnn_radio+dl", "cnn", "1D CNN"), ("gru_radio+dl", "gru", "GRU")]
     floor = 0.80
-    fig, ax = plt.subplots(figsize=(6.2, 4.2))
+    fig, ax = plt.subplots(figsize=(7.8, 4.8))
     for i, (name, key, label) in enumerate(bars):
         value = run_scores(RUNS, name)["acc"].mean()
         ax.bar(i, value - floor, bottom=floor, width=0.68, color=COLORS[key])
@@ -129,7 +129,7 @@ def plot_accuracy_by_label() -> None:
                          "accuracy": np.mean((p >= 0.5) == (y == 1))})
     means = pd.DataFrame(rows).groupby(["label", "model"]).mean()
     models, floor, width = ["gru", "cnn", "xgb", "persist"], 0.65, 0.2
-    fig, ax = plt.subplots(figsize=(11, 4.4))
+    fig, ax = plt.subplots(figsize=(12, 5.0))
     x = np.arange(len(LABELS))
     for k, model in enumerate(models):
         values = means.xs(model, level="model").reindex(LABELS)["accuracy"]
@@ -140,16 +140,16 @@ def plot_accuracy_by_label() -> None:
                   color=TEXT)
     ax.tick_params(axis="x", length=0)
     for i, app in enumerate(["Streaming", "Video call", "Remote piloting"]):
-        ax.annotate(app, (3 * i + 1, 0), xycoords=("data", "axes fraction"), xytext=(0, -50),
+        ax.annotate(app, (3 * i + 1, 0), xycoords=("data", "axes fraction"), xytext=(0, -62),
                     textcoords="offset points", ha="center", va="top", fontweight="bold", color=TEXT)
         if i:
             ax.axvline(3 * i - 0.5, color="#c2c2c2", linewidth=1)
     ax.set_ylim(floor, 1.0)
     ax.set_ylabel("test accuracy")
     ax.legend(ncols=4, loc="lower left", bbox_to_anchor=(0, 1.0), handlelength=1.2, columnspacing=1.4)
-    ax.set_title(f"Accuracy per application  (axis from {floor})", pad=34)
+    ax.set_title(f"Accuracy per application  (axis from {floor})", pad=40)
     ax.annotate("% = share of test windows in which the application was supported", (0, 0),
-                xycoords="axes fraction", xytext=(0, -78), textcoords="offset points", fontsize=SMALL, color=MUTED)
+                xycoords="axes fraction", xytext=(0, -100), textcoords="offset points", fontsize=SMALL, color=MUTED)
     style(ax)
     save(fig, "accuracy_by_label.png")
 
@@ -161,22 +161,22 @@ def plot_inputs() -> None:
                 "radio-RSSI": "no\nRSSI", "dl": "past DL\nonly", "radio+dl": "radio +\npast DL"}
     references = compare_runs().groupby("name")["test_accuracy"].mean()
     floor, width = 0.82, 0.38
-    fig, ax = plt.subplots(figsize=(10, 4.4))
+    fig, ax = plt.subplots(figsize=(13, 5.0))
     x = np.arange(len(settings))
     for offset, model in ((-width / 2, "gru"), (width / 2, "cnn")):
         values = runs[runs["model"] == model].groupby("inputs")["test_accuracy"].mean().reindex(list(settings))
         ax.bar(x + offset, values - floor, bottom=floor, width=width - 0.03, color=COLORS[model], label=NAMES[model])
         for xi, value in zip(x + offset, values):
             ax.annotate(f"{value:.3f}"[1:], (xi, value), xytext=(0, 3), textcoords="offset points", ha="center",
-                        fontsize=SMALL - 1, color=MUTED)
+                        fontsize=SMALL - 2, color=MUTED)
     reference(ax, references["xgb"], f"XGBoost,\nradio {references['xgb']:.3f}", where="outside")
     reference(ax, references["persist"], f"Naive\n{references['persist']:.3f}", where="outside")
     ax.set_xticks(x, list(settings.values()), color=TEXT)
     ax.tick_params(axis="x", length=0)
     ax.set_ylim(floor, 0.92)
     ax.set_ylabel("test accuracy")
-    ax.legend(ncols=2, loc="lower right", bbox_to_anchor=(1, 1.0))
-    ax.set_title(f"Which inputs matter  (axis from {floor})")
+    ax.legend(ncols=2, loc="lower left", bbox_to_anchor=(0, 1.0), handlelength=1.2)
+    ax.set_title(f"Which inputs matter  (axis from {floor})", pad=40)
     style(ax)
     save(fig, "inputs.png")
 
@@ -216,7 +216,7 @@ def plot_generalize() -> None:
 def plot_learnability() -> None:
     runs = existing(pd.read_csv(ROOT / "generalize.csv"), RUNS)
     stats = describe(LABELLED_ROOT).set_index("dataset").loc[DATASETS]
-    fig, ax = plt.subplots(figsize=(6.4, 4.6))
+    fig, ax = plt.subplots(figsize=(7.4, 5.2))
     for model, marker in (("cnn", "s"), ("gru", "o")):
         own = runs[runs["model"] == model]
         x = [stats.loc[d, "sinr_tput_corr"] for d in stats.index]
@@ -225,11 +225,13 @@ def plot_learnability() -> None:
                 linestyle="none", markersize=11)
         if model == "gru":
             for d, xi, yi in zip(stats.index, x, y):
-                ax.annotate(DATASET_NAMES[d], (xi, yi), xytext=(9, -4), textcoords="offset points", color=TEXT)
+                left = d == "berlin"
+                ax.annotate(DATASET_NAMES[d], (xi, yi), xytext=(-11 if left else 11, 0), textcoords="offset points",
+                            ha="right" if left else "left", va="center", color=TEXT)
     ax.axhline(0.5, color="#c2c2c2", linewidth=1.2, linestyle=(0, (3, 3)))
     ax.annotate("guessing", (0.99, 0.5), xycoords=("axes fraction", "data"), xytext=(0, 4), textcoords="offset points",
                 ha="right", fontsize=SMALL, color=MUTED)
-    ax.set_xlim(-0.05, 1.0)
+    ax.set_xlim(-0.05, 1.12)
     ax.set_xlabel("SINR–throughput rank correlation")
     ax.set_ylabel("streaming AUROC")
     ax.legend(loc="upper left")
@@ -241,7 +243,7 @@ def plot_learnability() -> None:
 def plot_throughput() -> None:
     drives = tput.load(LABELLED_ROOT)
     colors, floor = tput.COLORS, tput.FLOOR
-    fig, (left, right) = plt.subplots(1, 2, figsize=(12, 4.6), gridspec_kw={"width_ratios": [1.1, 1]})
+    fig, (left, right) = plt.subplots(1, 2, figsize=(15, 5.4), gridspec_kw={"width_ratios": [1, 1.1]})
     rng = np.random.default_rng(0)
     ticks = []
     for i, name in enumerate(tput.DATASETS):
@@ -251,21 +253,22 @@ def plot_throughput() -> None:
         right.scatter(i + rng.uniform(-0.28, 0.28, len(per_drive)), per_drive, s=16, color=colors[i], alpha=0.55,
                       linewidths=0)
         right.hlines(np.median(per_drive), i - 0.36, i + 0.36, color=TEXT, linewidth=2)
-        ticks.append(f"{DATASET_NAMES[name]}\n{len(per_drive)} drives")
+        ticks.append(f"{DATASET_NAMES[name]}\n({len(per_drive)})")
     left.set_xscale("log")
     left.axhline(0.5, color=MUTED, linewidth=1, linestyle=":")
     left.set_xlabel("downlink throughput in one second (Mbps)")
     left.set_ylabel("share of seconds at or below")
     left.set_ylim(0, 1.01)
-    left.legend(loc="upper left", handlelength=1.2)
     left.set_title("Per second")
     style(left, "both")
     right.set_yscale("log")
     right.set_xticks(range(len(ticks)), ticks, color=TEXT, fontsize=SMALL)
     right.tick_params(axis="x", length=0)
     right.set_ylabel("median of the drive (Mbps)")
-    right.set_title("Per drive  (bar = median)")
+    right.set_title("Per drive  (bar = median; drives in brackets)")
     style(right)
+    handles, labels = left.get_legend_handles_labels()
+    fig.legend(handles, labels, ncols=5, loc="lower center", bbox_to_anchor=(0.5, 0.98), handlelength=1.4)
     fig.text(0.01, -0.03, f"Idle seconds are drawn at {floor} Mbps. Berlin: only the 17 of 58 drives with a downlink "
              "measurement.", fontsize=SMALL, color=MUTED)
     fig.tight_layout()
@@ -332,7 +335,7 @@ def plot_sizes() -> None:
 
 
 def plot_loss() -> None:
-    fig, axes = plt.subplots(1, 2, figsize=(11, 4.6), sharey=True)
+    fig, axes = plt.subplots(1, 2, figsize=(13, 5.2), sharey=True)
     for ax, model in zip(axes, ["gru", "cnn"]):
         plain = loss_study.load(RUNS, model)
         curve = [loss_study.mean_rates(plain, t) for t in np.linspace(0.02, 0.98, 97)]
@@ -348,13 +351,17 @@ def plot_loss() -> None:
                         markerfacecolor="none", markeredgewidth=1.8)
             ax.annotate(f"k = {cost}", (raised["missed"], raised["fpr"]), xytext=(10, 6), textcoords="offset points",
                         fontsize=SMALL, color=MUTED)
-        ax.plot([], [], "o", color=COLORS[model], label="plain loss, threshold k / (k+1)")
+        ax.plot([], [], "o", color=MUTED, label="plain loss, threshold k / (k+1)")
         ax.plot([], [], "o", color=TEXT, markerfacecolor="none", label="weighted loss (cost k), threshold 0.5")
         ax.set_title(NAMES[model])
-        ax.set_xlabel("missed: 1s answered \"no\"")
-        ax.legend(loc="upper right", fontsize=SMALL, handlelength=1.4)
+        ax.set_xlabel("missed (1s answered \"no\")")
         style(ax, "both")
-    axes[0].set_ylabel("false \"supported\": 0s answered \"yes\"")
+    axes[0].set_ylabel("false \"supported\"\n(0s answered \"yes\")")
+    handles, labels = axes[0].get_legend_handles_labels()
+    labels[0] = "plain loss, any threshold"
+    handles[0] = plt.Line2D([], [], color=MUTED)
+    fig.legend(handles, labels, ncols=3, loc="lower center", bbox_to_anchor=(0.5, 0.98), fontsize=SMALL,
+               handlelength=1.4)
     fig.tight_layout()
     save(fig, "loss.png")
 
