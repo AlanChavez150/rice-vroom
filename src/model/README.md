@@ -258,7 +258,7 @@ Short epochs (20,000 windows each), seed 1. The loss is the cross-entropy the ne
 
 ### By application and resolution
 
-From the `compare` runs (`results/figures/accuracy_by_label.csv`). Test accuracy on Salzburg + Berlin, radio inputs (naive: past throughput):
+From the `compare` runs (`results/figures/accuracy_per_label.csv`). Test accuracy on Salzburg + Berlin, radio inputs (naive: past throughput):
 
 | Label | Share that are 1 | GRU | 1D CNN | XGBoost | Naive |
 |---|---|---|---|---|---|
@@ -272,7 +272,7 @@ From the `compare` runs (`results/figures/accuracy_by_label.csv`). Test accuracy
 | `pilot_1080p` | 36% | 0.823 | 0.824 | **0.830** | 0.743 |
 | `pilot_4k` | 8% | 0.940 | 0.941 | 0.934 | **0.956** |
 
-![Accuracy per application and resolution](../../results/figures/accuracy_by_label.png)
+![Accuracy per application and resolution](../../results/figures/accuracy_per_label.png)
 
 - **Where the answer is almost always the same, accuracy cannot separate the models.** For 720p streaming (98% are 1) and 4K calls (6%), every model, the naive one included, is within 0.002 of the others: saying the common answer is already 94–98% right.
 - **The models differ on the labels that go either way**: 4K streaming, 720p calls and 720p piloting, where the networks are 0.01–0.02 ahead of XGBoost and 0.09–0.12 ahead of the naive rule.
@@ -338,7 +338,7 @@ The CNN gives the same picture (k = 5: 0.107 false "supported" for both remedies
 | *XGBoost, radio* | 0.882 | | 0.902 | |
 | *naive (rule on past throughput)* | 0.832 | | 0.721 | |
 
-![Input ablation](../../results/figures/inputs.png)
+![Input ablation](../../results/figures/input_ablation.png)
 
 - **Leaving out one radio indicator costs 0.003–0.009 accuracy, and the cost follows how much the indicator duplicates the others.** Rank correlations between the indicators (Salzburg / Berlin): RSSI–RSRP 0.89 / 0.96, SINR–RSRP 0.72 / 0.72, RSRQ–RSRP 0.61 / 0.39. RSSI is nearly a copy of RSRP and costs least to remove (−0.003); RSRP, RSRQ and SINR each cost about 0.008. RSSI is also missing in 46% of Salzburg's seconds and hidden in 30% of training windows (`--rssi-mask`).
 - **Radio alone and past throughput alone reach about the same accuracy (0.886 and 0.882, GRU); together they reach 0.906.** If the two inputs carried the same information, combining them would not help, so each carries information the other lacks. What that information is (for example, cell load in the throughput) is not measured in these datasets.
@@ -466,7 +466,7 @@ They do not just add noise; they teach a different relation between signal and t
 
 The naive rule, which does not depend on the window, is right 0.832.
 
-![Accuracy against window length](../../results/figures/windows.png)
+![Accuracy against window length](../../results/figures/history_length.png)
 
 - **Longer history helps up to about 40 s, then levels off:** from 5 to 40 s, GRU accuracy rises by 0.032. Information about the next 20 s is therefore spread over the last half-minute of measurements, not contained in the latest few seconds.
 - **The gain is all in Salzburg** (0.854 → 0.898); in Berlin, 5 s already gives 0.858 and more history adds nothing. This matches how fast the signal changes in each dataset: the correlation of SINR with itself 10 s later is 0.70 in Berlin but 0.47 in Salzburg (`dataset.py`). In Berlin the current signal already says much about the coming seconds; in Salzburg it changes faster, and a longer window gives the models more to go on.
@@ -497,7 +497,7 @@ None of these changes the GRU by more than 0.002, about the difference between t
 | 10 s | 0.894 (0.921) | 0.894 (0.921) | **0.895** (0.916) | 0.865 (0.763) |
 | 20 s (default) | **0.886** (0.913) | **0.886** (0.911) | 0.882 (0.902) | 0.832 (0.721) |
 
-![Accuracy and AUROC against look-ahead](../../results/figures/lookahead.png)
+![Accuracy and AUROC against look-ahead](../../results/figures/lookahead_scores.png)
 
 - **Shorter look-aheads give higher scores** (GRU accuracy 0.904 at 5 s, 0.886 at 20 s). Part of this comes from the labels themselves: a shorter stretch is more often good (e.g. 72% → 89% of `stream_4k` labels).
 - **5 s ahead, the naive rule is the most accurate** (0.910 against 0.905), although it ranks worse (AUROC 0.81 against 0.93): the next 5 s are usually like the last 5 s. By 10 s it falls 0.03 behind the models, and by 20 s 0.054. The learned models pay off when the prediction has to hold for longer.

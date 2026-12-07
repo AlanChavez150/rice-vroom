@@ -4,13 +4,13 @@
 
 Writes to results/figures/ (kept in git, so the README can show them), one figure per experiment that has been run:
 
-    inputs.png          accuracy bars of the input ablation, with the baselines: each radio indicator left out, throughput alone or added (inputs)
+    input_ablation.png  accuracy bars of the input ablation, with the baselines: each radio indicator left out, throughput alone or added (inputs)
     generalize.png      train on one dataset or a combination, test on each dataset (generalize)
     learnability.png    each dataset's own AUROC against how closely its throughput follows the signal
-    lookahead.png       accuracy and AUROC against how far ahead the labels look, with the baselines (lookahead)
-    windows.png         accuracy against how many seconds of history the models see, with the baselines (windows)
+    lookahead_scores.png  accuracy and AUROC against how far ahead the labels look, with the baselines (lookahead)
+    history_length.png  accuracy against how many seconds of history the models see, with the baselines (windows)
     sizes.png           accuracy against the number of parameters (size_sweep, size_match)
-    accuracy_by_label.png  accuracy of each application and resolution, and accuracy_by_label.csv with the numbers (compare)
+    accuracy_per_label.png  accuracy of each application and resolution, and accuracy_per_label.csv with the numbers (compare)
 
 Dots are the mean over the seeds; the horizontal lines span the seeds.
 """
@@ -317,8 +317,8 @@ def save(fig: plt.Figure, output: Path, tight: bool = True) -> None:
     print(f"wrote {output}")
 
 
-PLOTS = {"inputs": "inputs", "generalize": "generalize", "lookahead": "lookahead",
-         "windows": "windows"}
+PLOTS = {"inputs": "input_ablation", "generalize": "generalize", "lookahead": "lookahead_scores",
+         "windows": "history_length"}
 
 
 def main() -> None:
@@ -329,14 +329,14 @@ def main() -> None:
                         help="figure folder (default: results/figures/)")
     args = parser.parse_args()
     run_root = args.input / "runs"
-    plots = {"inputs": lambda runs, out: plot_inputs(runs, out, run_root),
+    plots = {"input_ablation": lambda runs, out: plot_inputs(runs, out, run_root),
              "generalize": plot_generalize,
-             "lookahead": lambda runs, out: plot_lookahead(runs, out, run_root),
-             "windows": lambda runs, out: plot_windows(runs, out, run_root)}
+             "lookahead_scores": lambda runs, out: plot_lookahead(runs, out, run_root),
+             "history_length": lambda runs, out: plot_windows(runs, out, run_root)}
     extra = {"generalize": ("learnability", plot_learnability)}
     compare = args.input / "compare.csv"
     if compare.exists():
-        plot_applications(existing(pd.read_csv(compare), run_root), args.output / "accuracy_by_label.png", run_root)
+        plot_applications(existing(pd.read_csv(compare), run_root), args.output / "accuracy_per_label.png", run_root)
     for experiment, name in PLOTS.items():
         plot = plots[name]
         table = args.input / f"{experiment}.csv"
