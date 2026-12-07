@@ -30,7 +30,7 @@ MODELS = [  # (run name, model, inputs)
     ("gru_radio+dl", "GRU", "radio + past throughput"),
     ("cnn_radio+dl", "1D CNN", "radio + past throughput"),
     ("xgb_radio+dl", "XGBoost", "radio + past throughput"),
-    ("persist", "Persistence", "past throughput"),
+    ("persist", "Naive", "past throughput"),
 ]
 
 SIZE_PAIRS = [  # (GRU run, CNN run) of about the same size

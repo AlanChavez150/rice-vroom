@@ -26,7 +26,7 @@ Trained models, logs and plots go to `runs/`, which git ignores. Run any script 
 | `schema.py` | feature and label column names, datasets, test split settings |
 | `dataset.py` | labelled CSVs -> train/validation/test drives -> input windows; run it to describe the datasets |
 | `models.py` | `CNN1D`, `GRUNet` and the logistic regression baseline `LogReg` |
-| `baselines.py` | XGBoost and the persistence baseline |
+| `baselines.py` | XGBoost and the naive baseline (class `Persistence`) |
 | `engine.py` | loss, training epoch, prediction, checkpoints |
 | `metrics.py` | AUROC, Brier score, accuracy, precision, calibration error, reliability diagrams |
 | `train.py` | trains one model (`-m cnn`, `gru`, `logreg`, `xgb` or `persist`) |
@@ -39,7 +39,7 @@ Trained models, logs and plots go to `runs/`, which git ignores. Run any script 
 | `plot_throughput.py` | downlink throughput of each dataset, per second and per drive (`throughput.png`) |
 | `bootstrap.py` | 95% interval for the difference between two models, resampling test drives |
 | `plot_networks.py` | diagrams of the two networks (`arch_gru`, `arch_cnn`, `arch_both`, as .png and .pdf) |
-| `poster.py` | poster versions of the figures in `results/figures/poster/`: larger text, one value per model, persistence called "Naive", and `models.png` in place of the results table |
+| `poster.py` | poster versions of the figures in `results/figures/poster/`: larger text, one value per model, and `models.png` in place of the results table |
 
 ## How the data is used
 
@@ -58,7 +58,7 @@ Trained models, logs and plots go to `runs/`, which git ignores. Run any script 
 | `cnn` | 3 blocks of Conv1d (16-32-64 filters, kernel 5) -> BatchNorm -> ReLU -> MaxPool; average, max and last step pooled (27 k parameters) |
 | `logreg` | logistic regression on the flattened window |
 | `xgb` | one XGBoost classifier per label, on the flattened window |
-| `persist` | "the next 20 s will be like the last 20 s": the label computed on the window's own last 20 s, turned into a probability on the training drives. It uses past throughput. |
+| `persist` | the **naive** baseline, "the next 20 s will be like the last 20 s": the label computed on the window's own last 20 s, turned into a probability on the training drives. It uses past throughput. |
 
 The two networks have about the same number of parameters on purpose, so that they can be compared like for like. 26 k is where accuracy stops growing with size for both (see "How big the networks need to be"); the earlier, bigger defaults (a 93 k GRU, a 160 k CNN) are no more accurate.
 
@@ -178,7 +178,7 @@ Trained on Salzburg + Berlin, tested on their test drives, 20 s look-ahead; mean
 
 | Model | Inputs | Parameters | Accuracy [seed range] | Accuracy Salzburg | Accuracy Berlin | AUROC |
 |---|---|---|---|---|---|---|
-| Persistence | past throughput | – | 0.832 | 0.816 | **0.873** | 0.721 |
+| Naive | past throughput | – | 0.832 | 0.816 | **0.873** | 0.721 |
 | Logistic regression | radio | 2.9 k | 0.842 | 0.848 | 0.832 | 0.831 |
 | XGBoost | radio | – | 0.882 [0.881, 0.882] | 0.893 | 0.859 | 0.902 |
 | 1D CNN | radio | 27 k | **0.886** [0.885, 0.886] | 0.897 | 0.862 | 0.911 |
@@ -258,9 +258,9 @@ Short epochs (20,000 windows each), seed 1. The loss is the cross-entropy the ne
 
 ### By application and resolution
 
-From the `compare` runs (`results/figures/accuracy_by_label.csv`). Test accuracy on Salzburg + Berlin, radio inputs (persistence: past throughput):
+From the `compare` runs (`results/figures/accuracy_by_label.csv`). Test accuracy on Salzburg + Berlin, radio inputs (naive: past throughput):
 
-| Label | Share that are 1 | GRU | 1D CNN | XGBoost | Persistence |
+| Label | Share that are 1 | GRU | 1D CNN | XGBoost | Naive |
 |---|---|---|---|---|---|
 | `stream_720p` | 98% | 0.978 | **0.980** | **0.980** | 0.978 |
 | `stream_1080p` | 94% | **0.949** | **0.949** | **0.949** | 0.936 |
@@ -274,15 +274,15 @@ From the `compare` runs (`results/figures/accuracy_by_label.csv`). Test accuracy
 
 ![Accuracy per application and resolution](../../results/figures/accuracy_by_label.png)
 
-- **Where the answer is almost always the same, accuracy cannot separate the models.** For 720p streaming (98% are 1) and 4K calls (6%), every model, persistence included, is within 0.002 of the others: saying the common answer is already 94–98% right.
-- **The models differ on the labels that go either way**: 4K streaming, 720p calls and 720p piloting, where the networks are 0.01–0.02 ahead of XGBoost and 0.09–0.12 ahead of persistence.
-- **For 4K piloting, persistence is the most accurate** (0.956 against 0.940). For this rare label (8% are 1; 100 Mbps downlink for 20 s straight), the recent throughput says more than the radio readings. The datasets hold no cell-load information, so why throughput carries this extra information cannot be tested here.
+- **Where the answer is almost always the same, accuracy cannot separate the models.** For 720p streaming (98% are 1) and 4K calls (6%), every model, the naive one included, is within 0.002 of the others: saying the common answer is already 94–98% right.
+- **The models differ on the labels that go either way**: 4K streaming, 720p calls and 720p piloting, where the networks are 0.01–0.02 ahead of XGBoost and 0.09–0.12 ahead of the naive rule.
+- **For 4K piloting, the naive rule is the most accurate** (0.956 against 0.940). For this rare label (8% are 1; 100 Mbps downlink for 20 s straight), the recent throughput says more than the radio readings. The datasets hold no cell-load information, so why throughput carries this extra information cannot be tested here.
 
 ### When the model says "supported", is it right?
 
 A label counts as predicted "supported" when its probability is at least 0.5. **Precision** is the share of those predictions where the application then really worked for 20 s; **recall** is the share of the seconds where it worked that the model predicted as supported. Same `compare` runs, precision / recall:
 
-| Label | Share that are 1 | GRU | 1D CNN | XGBoost | Logistic regression | Persistence | GRU + past DL throughput |
+| Label | Share that are 1 | GRU | 1D CNN | XGBoost | Logistic regression | Naive | GRU + past DL throughput |
 |---|---|---|---|---|---|---|---|
 | `stream_720p` | 0.98 | 0.98 / 1.00 | 0.98 / 1.00 | 0.98 / 1.00 | 0.98 / 1.00 | 0.98 / 1.00 | 0.99 / 0.99 |
 | `stream_1080p` | 0.94 | 0.96 / 0.99 | 0.95 / 0.99 | 0.96 / 0.99 | 0.94 / 1.00 | 0.94 / 1.00 | 0.97 / 0.99 |
@@ -297,7 +297,7 @@ A label counts as predicted "supported" when its probability is at least 0.5. **
 
 - **When the networks predict "supported", they are right 85–86% of the time** (87% with past throughput). Predicting "supported" for every second would be right 60% of the time on average.
 - **Precision has to be read against the share of 1s.** For 720p streaming every model, including "always yes", reaches 0.98. The gain over the share of 1s is large only for the labels that go either way, e.g. 1080p calls (0.77 against 0.38).
-- **0.5 is the wrong threshold for rare labels.** The networks never give `call_4k` (6% are 1) a probability of 0.5, and for `pilot_4k` (8%) the GRU's recall is 0.42 against persistence's 0.72. For remote piloting at 1080p, 24% of the GRU's "supported" are wrong. "Making false 'supported' rarer" below compares two ways of fixing this.
+- **0.5 is the wrong threshold for rare labels.** The networks never give `call_4k` (6% are 1) a probability of 0.5, and for `pilot_4k` (8%) the GRU's recall is 0.42 against the naive rule's 0.72. For remote piloting at 1080p, 24% of the GRU's "supported" are wrong. "Making false 'supported' rarer" below compares two ways of fixing this.
 
 ### Making false "supported" rarer: weighted loss or raised threshold
 
@@ -336,7 +336,7 @@ The CNN gives the same picture (k = 5: 0.107 false "supported" for both remedies
 | past downlink throughput only | 0.882 | 0.885 | 0.915 | 0.899 / 0.874 |
 | radio + past downlink throughput | **0.906** | **0.905** | **0.947** | **0.938 / 0.905** |
 | *XGBoost, radio* | 0.882 | | 0.902 | |
-| *persistence (rule on past throughput)* | 0.832 | | 0.721 | |
+| *naive (rule on past throughput)* | 0.832 | | 0.721 | |
 
 ![Input ablation](../../results/figures/inputs.png)
 
@@ -464,7 +464,7 @@ They do not just add noise; they teach a different relation between signal and t
 | 40 s (default) | **0.886** | **0.886** | 0.882 | 0.898 | 0.863 |
 | 60 s | **0.886** | 0.884 | 0.885 | 0.896 | 0.865 |
 
-Persistence, which does not depend on the window, is right 0.832.
+The naive rule, which does not depend on the window, is right 0.832.
 
 ![Accuracy against window length](../../results/figures/windows.png)
 
@@ -491,7 +491,7 @@ None of these changes the GRU by more than 0.002, about the difference between t
 
 `experiments.py lookahead` relabels the drives with `label_engine.py --after-s 5` and `--after-s 10` (into `runs/labels/`, the same test drives) and trains on each. Test accuracy (AUROC):
 
-| Look-ahead | GRU | CNN | XGBoost | Persistence |
+| Look-ahead | GRU | CNN | XGBoost | Naive |
 |---|---|---|---|---|
 | 5 s | 0.904 (0.931) | 0.905 (0.931) | 0.905 (0.928) | **0.910** (0.812) |
 | 10 s | 0.894 (0.921) | 0.894 (0.921) | **0.895** (0.916) | 0.865 (0.763) |
@@ -500,7 +500,7 @@ None of these changes the GRU by more than 0.002, about the difference between t
 ![Accuracy and AUROC against look-ahead](../../results/figures/lookahead.png)
 
 - **Shorter look-aheads give higher scores** (GRU accuracy 0.904 at 5 s, 0.886 at 20 s). Part of this comes from the labels themselves: a shorter stretch is more often good (e.g. 72% → 89% of `stream_4k` labels).
-- **5 s ahead, the throughput rule is the most accurate** (0.910 against 0.905), although it ranks worse (AUROC 0.81 against 0.93): the next 5 s are usually like the last 5 s. By 10 s it falls 0.03 behind the models, and by 20 s 0.054. The learned models pay off when the prediction has to hold for longer.
+- **5 s ahead, the naive rule is the most accurate** (0.910 against 0.905), although it ranks worse (AUROC 0.81 against 0.93): the next 5 s are usually like the last 5 s. By 10 s it falls 0.03 behind the models, and by 20 s 0.054. The learned models pay off when the prediction has to hold for longer.
 - **The networks' lead over XGBoost appears only at 20 s** (0.886 against 0.882); at 5 and 10 s the three are equal.
 
 ## Design choices
