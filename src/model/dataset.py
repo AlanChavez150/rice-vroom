@@ -22,7 +22,7 @@ import coloredlogs
 import numpy as np
 import pandas as pd
 import torch
-from torch.utils.data import DataLoader, Dataset
+from torch.utils.data import DataLoader, Dataset, RandomSampler
 
 from schema import (
     DATASETS, DRIVE_GLOB, FEATURE_SETS, LABELS, MIN_RSRP_DBM, RADIO_FEATURES, TEST_FRACTION, TEST_SPLIT_SEED,
@@ -316,10 +316,17 @@ class WindowDataset(Dataset):
         return np.where(total > 0, positives / np.maximum(total, 1), 0.5).tolist()
 
 
-def make_loader(dataset: WindowDataset, batch_size: int, shuffle: bool = False, seed: int = 0) -> DataLoader:
+def make_loader(
+    dataset: WindowDataset, batch_size: int, shuffle: bool = False, seed: int = 0, samples: int | None = None
+) -> DataLoader:
+    """samples: draw only this many random windows per pass (a new draw each pass) instead of all of them."""
     generator = torch.Generator().manual_seed(seed)
+    sampler = None
+    if samples and samples < len(dataset):
+        sampler, shuffle = RandomSampler(dataset, num_samples=samples, generator=generator), False
     # WindowDataset already returns whole batches, so there is nothing left to collate.
-    return DataLoader(dataset, batch_size, shuffle=shuffle, collate_fn=lambda batch: batch, generator=generator)
+    return DataLoader(dataset, batch_size, shuffle=shuffle, sampler=sampler, collate_fn=lambda batch: batch,
+                      generator=None if sampler else generator)
 
 
 # ---------------------------------------------------------------------- CLI

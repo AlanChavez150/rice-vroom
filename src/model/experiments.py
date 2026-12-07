@@ -8,6 +8,14 @@ said otherwise.
     python src/model/experiments.py windows      how many seconds of history the models see (5 to 60 s)
     python src/model/experiments.py procedure    batch size, window stride, nested outputs
     python src/model/experiments.py lookahead    labels that cover 5, 10 or 20 s (relabels into runs/labels/)
+    python src/model/experiments.py cnn_pooling  CNN with MaxPool in all, 2 or no blocks, 3 blocks, or a flatten head
+    python src/model/experiments.py cnn_1block   one CNN block: pooling over time against flattening, 8 to 128 filters
+    python src/model/experiments.py cnn_depth    CNN depth and width between 1 and 4 blocks, and a regularised 4-block CNN
+    python src/model/experiments.py size_sweep   GRU and CNN from about 0.5 k to 26 k parameters
+    python src/model/experiments.py size_match   GRU and CNN at matched parameter counts (about 26 k and 93 k)
+    python src/model/experiments.py cnn_vgg      the CNN laid out like VGG, and a one-conv-layer CNN, both flattened
+    python src/model/experiments.py hyper        one hyperparameter at a time (kernel, dropout, lr, BatchNorm, ...)
+    python src/model/experiments.py loss         cross-entropy that makes a false "supported" 2, 5 or 10 times worse
     python src/model/experiments.py tune         random search over SPACE (the defaults of train.py came from it)
 
 Runs go to runs/experiments/runs/<name>_s<seed>/ and are shared between experiments. Finished runs are skipped,
@@ -62,6 +70,11 @@ SPACE = {
         "--fc-hidden": ["32", "64", "128"],
     },
 }
+
+
+# The CNN before cnn_depth showed that 3 blocks of 16-32-64 filters do as well with less overfitting. The CNN
+# studies below were run against it, so they name it explicitly.
+FOUR_BLOCKS = ["--filters", "32", "64", "128", "128"]
 
 
 @dataclass
@@ -121,7 +134,7 @@ def datasets(args: argparse.Namespace) -> list[Job]:
 def windows(args: argparse.Namespace) -> list[Job]:
     """Observation windows of 5 to 60 s. The warmup stays 60 s, so every window is tested on the same seconds."""
     jobs = []
-    for model in NETWORKS:
+    for model in [*NETWORKS, "xgb"]:
         jobs += [Job(model if window == 40 else f"{model}_window{window}", model, ["--window", str(window)])
                  for window in WINDOWS]
     return jobs
@@ -145,15 +158,123 @@ def procedure(args: argparse.Namespace) -> list[Job]:
     return jobs
 
 
+def cnn_pooling(args: argparse.Namespace) -> list[Job]:
+    """How much the CNN may shrink the time axis: MaxPool after all 4 blocks (default), after the first 2, after
+    none, or 3 blocks; VGG-style pairs of convs before each MaxPool; all 4 convs before a single MaxPool;
+    flattening the last feature maps instead of pooling over time; and no dropout in the head. At 40 and 60 s."""
+    variants = {
+        "_4blocks": FOUR_BLOCKS,
+        "_pool2": [*FOUR_BLOCKS, "--pool-blocks", "2"],
+        "_pool0": [*FOUR_BLOCKS, "--pool-blocks", "0"],
+        "_3blocks": ["--filters", "32", "64", "128"],
+        "_flatten": [*FOUR_BLOCKS, "--pool", "flatten"],
+        "_vgg": ["--filters", "32", "32", "64", "64", "128", "128", "--pool-every", "2"],
+        "_1block": [*FOUR_BLOCKS, "--pool-every", "4"],
+        "_dropout0": [*FOUR_BLOCKS, "--dropout", "0"],
+    }
+    jobs = []
+    for window in (40, 60):
+        suffix = "" if window == 40 else f"_window{window}"
+        jobs += [Job(f"cnn{variant}{suffix}", "cnn", [*argv, "--window", str(window)])
+                 for variant, argv in variants.items()]
+    return jobs
+
+
+def cnn_vgg(args: argparse.Namespace) -> list[Job]:
+    """The CNN laid out like an image classifier (VGG): blocks of two convs before each MaxPool, the feature maps
+    flattened into the fully connected head. Against the default LeNet-style CNN, with the same training settings."""
+    vgg = ["--filters", "32", "32", "64", "64", "128", "128", "--pool-every", "2", "--pool", "flatten"]
+    # The textbook picture: one conv layer of 64 filters, ReLU, one MaxPool, flattened into the head.
+    simple = ["--filters", "64", "--pool", "flatten", "--no-batchnorm"]
+    # Three conv layers stacked, then one MaxPool, flattened into the head.
+    stacked = ["--filters", "32", "64", "128", "--pool-every", "3", "--pool", "flatten", "--no-batchnorm"]
+    return [Job("cnn_4blocks", "cnn", FOUR_BLOCKS), Job("cnn_vgg", "cnn", vgg), Job("cnn_simple", "cnn", simple),
+            Job("cnn_3conv", "cnn", stacked),
+            # One block of the default CNN: Conv(64) -> BatchNorm -> ReLU -> MaxPool, then mean, max and last step.
+            Job("cnn_1block", "cnn", ["--filters", "64"])]
+
+
+def cnn_1block(args: argparse.Namespace) -> list[Job]:
+    """One block of the default CNN (Conv -> BatchNorm -> ReLU -> MaxPool): what the step after it should be
+    (mean + max + last step over time, mean + max, last step only, or flattening), and how many filters it needs."""
+    jobs = [Job("cnn_1block", "cnn", ["--filters", "64"])]
+    jobs += [Job(f"cnn_1block_{pool}", "cnn", ["--filters", "64", "--pool", pool])
+             for pool in ("avgmax", "last", "flatten")]
+    jobs += [Job(f"cnn_1block_{n}filters", "cnn", ["--filters", str(n)]) for n in (8, 16, 32, 128)]
+    return jobs
+
+
+def cnn_depth(args: argparse.Namespace) -> list[Job]:
+    """Between one block (underfits) and four (overfits): 2 and 3 blocks at two widths, a narrower 4-block CNN,
+    and the default 4 blocks with stronger regularisation. Up to 80 epochs, so slow learners are not cut short."""
+    long = ["--epochs", "80"]
+    settings = {
+        "cnn_2blocks_16": ["--filters", "16", "32"],
+        "cnn_2blocks_32": ["--filters", "32", "64"],
+        "cnn_3blocks_16": ["--filters", "16", "32", "64"],
+        "cnn_3blocks_32": ["--filters", "32", "64", "128"],
+        "cnn_4blocks_16": ["--filters", "16", "32", "64", "64"],
+        "cnn_4blocks_reg": [*FOUR_BLOCKS, "--dropout", "0.5", "--weight-decay", "1e-2"],
+        "cnn_1block_80ep": ["--filters", "64"],
+    }
+    return [Job(name, "cnn", [*argv, *long]) for name, argv in settings.items()]
+
+
+def size_match(args: argparse.Namespace) -> list[Job]:
+    """GRU and CNN at matched sizes: about 26 k parameters (the defaults: CNN 16-32-64, GRU 2 x 48 units) and
+    about 93 k (a GRU of 2 x 96 units, the old default, against a CNN of 36-72-144 filters)."""
+    return [
+        Job("cnn", "cnn"),
+        Job("gru", "gru"),
+        Job("gru_96units", "gru", ["--hidden-size", "96"]),
+        Job("cnn_36_72_144", "cnn", ["--filters", "36", "72", "144"]),
+    ]
+
+
+def size_sweep(args: argparse.Namespace) -> list[Job]:
+    """How small the networks can get: GRU and CNN from about 0.5 k to 26 k parameters, the fully connected layer
+    shrinking with them. Up to 80 epochs, as small networks learn more slowly. The 26 k GRU and CNN are the
+    defaults."""
+    long = ["--epochs", "80"]
+    gru = {"gru_4units": ("4", "8"), "gru_8units": ("8", "16"), "gru_16units": ("16", "32"),
+           "gru_24units": ("24", "32"), "gru_32units": ("32", "64")}
+    cnn = {"cnn_2_4_8": (["2", "4", "8"], "8"), "cnn_4_8_16": (["4", "8", "16"], "16"),
+           "cnn_6_12_24": (["6", "12", "24"], "16"), "cnn_8_16_32": (["8", "16", "32"], "32"),
+           "cnn_12_24_48": (["12", "24", "48"], "32")}
+    jobs = [Job(name, "gru", ["--hidden-size", units, "--fc-hidden", fc, *long]) for name, (units, fc) in gru.items()]
+    jobs += [Job(name, "cnn", ["--filters", *filters, "--fc-hidden", fc, *long]) for name, (filters, fc) in cnn.items()]
+    return jobs
+
+
 def lookahead(args: argparse.Namespace) -> list[Job]:
-    jobs = [Job(model, model) for model in [*NETWORKS, "persist"]]
+    jobs = [Job(model, model) for model in [*NETWORKS, "xgb", "persist"]]
     for seconds in LOOK_AHEADS:
         folder = PROJECT_ROOT / "runs" / "labels" / f"after{seconds}s"
         if not (folder / "params.json").exists() and not args.dry_run:
             command = [sys.executable, str(SRC.parent / "label" / "label_engine.py"), "-o", str(folder),
                        "--after-s", str(seconds)]
             subprocess.run(command, check=True)
-        jobs += [Job(f"{model}_ahead{seconds}s", model, ["-i", str(folder)]) for model in [*NETWORKS, "persist"]]
+        jobs += [Job(f"{model}_ahead{seconds}s", model, ["-i", str(folder)]) for model in [*NETWORKS, "xgb", "persist"]]
+    return jobs
+
+
+def hyper(args: argparse.Namespace) -> list[Job]:
+    """One hyperparameter at a time, everything else at the defaults. CNN: kernel length, dropout, learning rate,
+    BatchNorm, input noise, weight decay. GRU: dropout, learning rate, layers, pooling, input noise, weight decay."""
+    sweeps = {
+        "cnn": {"kernel": ("--kernel-size", ["3", "7", "9", "15"]), "dropout": ("--dropout", ["0", "0.1", "0.5"]),
+                "lr": ("--lr", ["1e-4", "1e-3", "3e-3"]), "noise": ("--input-noise", ["0", "0.3"]),
+                "wd": ("--weight-decay", ["1e-4", "1e-2"])},
+        "gru": {"dropout": ("--dropout", ["0", "0.1", "0.3"]), "lr": ("--lr", ["3e-4", "3e-3"]),
+                "layers": ("--num-layers", ["1", "3"]), "noise": ("--input-noise", ["0", "0.15", "0.5"]),
+                "wd": ("--weight-decay", ["1e-4", "1e-2"])},
+    }
+    jobs = [Job("cnn", "cnn"), Job("gru", "gru"), Job("cnn_nobatchnorm", "cnn", ["--no-batchnorm"]),
+            Job("gru_poolmean", "gru", ["--pool", "mean"])]
+    for model, settings in sweeps.items():
+        for key, (flag, values) in settings.items():
+            jobs += [Job(f"{model}_{key}{value}" if key != "layers" else f"{model}_{value}layer{'s' * (value != '1')}",
+                         model, [flag, value]) for value in values]
     return jobs
 
 
@@ -170,6 +291,14 @@ def tune(args: argparse.Namespace) -> list[Job]:
     return jobs
 
 
+def loss(args: argparse.Namespace) -> list[Job]:
+    """Cost-weighted cross-entropy (--fp-cost) against plain cross-entropy with a raised threshold (see loss_study.py)."""
+    jobs = [Job(model, model) for model in NETWORKS]
+    for cost in ("2", "5", "10"):
+        jobs += [Job(f"{model}_fpcost{cost}", model, ["--fp-cost", cost]) for model in NETWORKS]
+    return jobs
+
+
 EXPERIMENTS = {
     "compare": compare,
     "inputs": inputs,
@@ -178,6 +307,14 @@ EXPERIMENTS = {
     "windows": windows,
     "procedure": procedure,
     "lookahead": lookahead,
+    "cnn_pooling": cnn_pooling,
+    "cnn_vgg": cnn_vgg,
+    "cnn_1block": cnn_1block,
+    "cnn_depth": cnn_depth,
+    "size_match": size_match,
+    "size_sweep": size_sweep,
+    "hyper": hyper,
+    "loss": loss,
     "tune": tune,
 }
 
@@ -226,7 +363,7 @@ class Runner:
         metrics = pd.read_csv(run_dir / f"{job.prefix}_metrics.csv")
         for _, macro in metrics[metrics["output"] == "macro"].iterrows():
             prefix = "test" if macro["dataset"] == "all" else macro["dataset"]
-            row.update({f"{prefix}_{metric}": macro[metric] for metric in ("auroc", "brier", "brier_skill")})
+            row.update({f"{prefix}_{metric}": macro[metric] for metric in ("auroc", "brier", "brier_skill", "accuracy") if metric in macro})
         # Streaming is the one application with labels in every dataset, so it compares datasets like for like.
         stream = metrics[metrics["output"].str.startswith("stream_")].groupby("dataset")["auroc"].mean()
         row.update({f"{'test' if dataset == 'all' else dataset}_stream_auroc": value for dataset, value in stream.items()})

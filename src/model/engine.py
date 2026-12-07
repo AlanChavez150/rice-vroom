@@ -2,6 +2,7 @@
 
 import json
 import random
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -32,10 +33,17 @@ def set_seed(seed: int) -> None:
     torch.manual_seed(seed)  # also seeds CUDA and MPS
 
 
-def masked_bce(logits: torch.Tensor, labels: torch.Tensor) -> torch.Tensor:
-    """Binary cross-entropy averaged over the known labels. NaN labels are ignored."""
+def masked_bce(logits: torch.Tensor, labels: torch.Tensor, fp_cost: float = 1.0) -> torch.Tensor:
+    """Binary cross-entropy averaged over the known labels. NaN labels are ignored.
+
+    fp_cost > 1 weights the windows labelled 0 by fp_cost, so that a confident "supported" when the application
+    fails (a false positive) costs that many times more than the opposite mistake.
+    """
     known = ~torch.isnan(labels)
-    loss = F.binary_cross_entropy_with_logits(logits, torch.nan_to_num(labels), reduction="none")
+    targets = torch.nan_to_num(labels)
+    loss = F.binary_cross_entropy_with_logits(logits, targets, reduction="none")
+    if fp_cost != 1.0:
+        loss = loss * torch.where(targets > 0.5, 1.0, fp_cost)
     return (loss * known).sum() / known.sum().clamp(min=1)
 
 
@@ -45,30 +53,35 @@ def train_epoch(
     optimizer: torch.optim.Optimizer,
     device: torch.device,
     clip_norm: float = 1.0,
+    after_step: Callable[[int], None] | None = None,
+    fp_cost: float = 1.0,
 ) -> float:
-    """Run one epoch and return the mean training loss."""
+    """Run one epoch and return the mean training loss. after_step(n) is called after the n-th update."""
     model.train()
     total, count = 0.0, 0
-    for x, y in loader:
+    for step, (x, y) in enumerate(loader, start=1):
         x, y = x.to(device), y.to(device)
         optimizer.zero_grad()
-        loss = masked_bce(model(x), y)
+        loss = masked_bce(model(x), y, fp_cost)
         loss.backward()
         nn.utils.clip_grad_norm_(model.parameters(), clip_norm)  # keeps the GRU's gradients in check
         optimizer.step()
         n_known = int((~torch.isnan(y)).sum())
         total += loss.item() * n_known
         count += n_known
+        if after_step:
+            after_step(step)
+            model.train()
     return total / max(count, 1)
 
 
 @torch.no_grad()
-def predict(model: nn.Module, loader: DataLoader, device: torch.device) -> tuple[np.ndarray, float]:
-    """Return the probabilities of every window, in order, and the mean loss."""
+def predict(model: nn.Module, loader: DataLoader, device: torch.device, fp_cost: float = 1.0) -> tuple[np.ndarray, float]:
+    """Return the probabilities of every window, in order, and the mean loss (weighted by fp_cost)."""
     model.eval()
     logits = torch.cat([model(x.to(device)).cpu() for x, _ in loader])
     labels = torch.from_numpy(loader.dataset.target_labels())
-    return torch.sigmoid(logits).numpy(), masked_bce(logits, labels).item()
+    return torch.sigmoid(logits).numpy(), masked_bce(logits, labels, fp_cost).item()
 
 
 def constant_loss(labels: np.ndarray, base_rates: list[float]) -> float:

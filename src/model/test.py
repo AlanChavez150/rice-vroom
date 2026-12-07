@@ -25,7 +25,7 @@ from engine import load_run, pick_device, predict_run
 from metrics import evaluate, plot_reliability
 from schema import DATASETS
 
-SUMMARY_COLS = ["auroc", "brier", "brier_skill", "precision", "ece"]
+SUMMARY_COLS = ["auroc", "brier", "brier_skill", "accuracy", "precision", "ece"]
 
 log = logging.getLogger("test")
 

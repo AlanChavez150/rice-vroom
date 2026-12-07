@@ -27,6 +27,7 @@ def reliability_bins(y: np.ndarray, p: np.ndarray, n_bins: int = 10) -> pd.DataF
 def binary_metrics(y: np.ndarray, p: np.ndarray, threshold: float = 0.5) -> dict:
     """Metrics of one output, from its 0/1 labels y and predicted probabilities p.
 
+    accuracy     share of all intervals classified right when p is cut at the threshold
     precision    of the intervals predicted supportable (p >= threshold), the share that really were
     auroc        chance that a random supportable interval gets a higher probability than a random
                  unsupportable one: 0.5 is guessing, 1 is a perfect ranking. Ignores the threshold.
@@ -47,6 +48,7 @@ def binary_metrics(y: np.ndarray, p: np.ndarray, threshold: float = 0.5) -> dict
     return {
         "n": len(y),
         "positive_rate": rate,
+        "accuracy": float(np.mean(positive == (y == 1))),
         "precision": float((positive & (y == 1)).sum()) / n_pred if n_pred else np.nan,
         "auroc": float(roc_auc_score(y, p)) if 0 < rate < 1 else np.nan,
         "brier": brier,
