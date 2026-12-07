@@ -10,7 +10,7 @@ Writes to results/figures/ (kept in git, so the README can show them), one figur
     lookahead.png       accuracy and AUROC against how far ahead the labels look, with the baselines (lookahead)
     windows.png         accuracy against how many seconds of history the models see, with the baselines (windows)
     sizes.png           accuracy against the number of parameters (size_sweep, size_match)
-    applications.png    accuracy of each application and resolution, and applications.csv with the numbers (compare)
+    accuracy_by_label.png  accuracy of each application and resolution, and accuracy_by_label.csv with the numbers (compare)
 
 Dots are the mean over the seeds; the horizontal lines span the seeds.
 """
@@ -336,7 +336,7 @@ def main() -> None:
     extra = {"generalize": ("learnability", plot_learnability)}
     compare = args.input / "compare.csv"
     if compare.exists():
-        plot_applications(existing(pd.read_csv(compare), run_root), args.output / "applications.png", run_root)
+        plot_applications(existing(pd.read_csv(compare), run_root), args.output / "accuracy_by_label.png", run_root)
     for experiment, name in PLOTS.items():
         plot = plots[name]
         table = args.input / f"{experiment}.csv"
