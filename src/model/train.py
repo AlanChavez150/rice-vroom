@@ -92,6 +92,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     optim.add_argument("--batch-size", type=int, default=512)
     optim.add_argument("--lr", type=float, help="learning rate (default: per model)")
     optim.add_argument("--weight-decay", type=float, default=1e-3)
+    optim.add_argument("--windows-per-epoch", type=int,
+                       help="random training windows per epoch, a new draw each epoch (default: all of them)")
+    optim.add_argument("--first-epoch-steps", type=int, help="also record the losses every n updates of epoch 1")
+    optim.add_argument("--fp-cost", type=float, default=1.0,
+                       help="networks: weight of the windows labelled 0 in the loss, i.e. how many times worse a false "
+                            "\"supported\" is than a missed one (default: 1, plain cross-entropy)")
     optim.add_argument("--patience", type=int, default=8, help="epochs without improvement before stopping")
     optim.add_argument("--seed", type=int, default=1000, help="weights, batch order and augmentation")
     optim.add_argument("--device", default="auto", help="auto, cpu, cuda or mps")
@@ -100,11 +106,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     arch.add_argument("--dropout", type=float, help="(default: per model)")
     arch.add_argument("--fc-hidden", type=int, default=64)
     arch.add_argument("--nested", action="store_true", help="force P(720p) >= P(1080p) >= P(4k)")
-    arch.add_argument("--filters", type=int, nargs="+", default=[32, 64, 128, 128], help="cnn: filters per block")
+    arch.add_argument("--filters", type=int, nargs="+", default=[16, 32, 64], help="cnn: filters per block (default: 16 32 64)")
     arch.add_argument("--kernel-size", type=int, default=5, help="cnn: kernel length in seconds")
-    arch.add_argument("--hidden-size", type=int, default=96, help="gru: hidden state size")
+    arch.add_argument("--no-batchnorm", action="store_true", help="cnn: no BatchNorm after the conv layers")
+    arch.add_argument("--pool-every", type=int, default=1, help="cnn: MaxPool after every n-th conv layer (default: 1)")
+    arch.add_argument("--pool-blocks", type=int, help="cnn: how many of the first blocks end with MaxPool (default: all)")
+    arch.add_argument("--hidden-size", type=int, default=48, help="gru: hidden state size (default: 48)")
     arch.add_argument("--num-layers", type=int, default=2, help="gru: stacked layers")
-    arch.add_argument("--pool", help="cnn: avgmaxlast (default) or avgmax; gru: last (default) or mean")
+    arch.add_argument("--pool", help="cnn: avgmaxlast (default), avgmax, last or flatten; gru: last (default) or mean")
     arch.add_argument("--max-depth", type=int, default=6, help="xgb: tree depth")
     arch.add_argument("--rounds", type=int, default=500, help="xgb: maximum number of trees per output")
 
@@ -130,6 +139,14 @@ def model_kwargs(args: argparse.Namespace) -> dict:
         kwargs["pool"] = args.pool
     if args.model == "cnn":
         kwargs.update(filters=list(args.filters), kernel_size=args.kernel_size)
+        if args.no_batchnorm:
+            kwargs["batchnorm"] = False
+        if args.pool_every != 1:
+            kwargs["pool_every"] = args.pool_every
+        if args.pool_blocks is not None:
+            kwargs["pool_blocks"] = args.pool_blocks
+        if args.pool == "flatten":
+            kwargs["window"] = args.window
     else:
         kwargs.update(hidden_size=args.hidden_size, num_layers=args.num_layers)
     return kwargs
@@ -206,7 +223,8 @@ def train(args: argparse.Namespace, drives: list[Drive] | None = None) -> Path:
             train_eval = WindowDataset(train_drives, scaler, stride=step, **shape)
             curves["train_eval"] = make_loader(train_eval, args.batch_size)
             log.info(f"test:  {len(test_drives)} drives, {len(curves['test'].dataset):,} windows (curves only)")
-        train_loader = make_loader(train_set, args.batch_size, shuffle=True, seed=args.seed)
+        train_loader = make_loader(train_set, args.batch_size, shuffle=True, seed=args.seed,
+                                   samples=args.windows_per_epoch)
         val_loader = make_loader(val_set, args.batch_size)
         result = train_network(args, run_dir, config, train_loader, val_loader, device, curves)
 
@@ -246,12 +264,25 @@ def train_network(
     log.info(f"{args.model}: {count_parameters(model):,} parameters on {device}")
 
     history, best_loss, best_epoch = [], math.inf, 0
+    first_epoch, after_step = [], None
+    if args.first_epoch_steps:
+        # Within epoch 1 the losses fall fastest; record them every n updates (and before the first one) in
+        # first_epoch.csv, with the epoch as a fraction, for plot_history.py.
+        def after_step(step: int) -> None:
+            if step % args.first_epoch_steps and step != len(train_loader):
+                return
+            losses = {f"{name}_loss": predict(model, loader, device, args.fp_cost)[1] for name, loader in {"val": val_loader, **curves}.items()}
+            first_epoch.append({"epoch": step / len(train_loader), **losses})
+            pd.DataFrame(first_epoch).to_csv(run_dir / "first_epoch.csv", index=False)
+
+        after_step(0)
     with SummaryWriter(str(run_dir)) as writer:
         for epoch in range(1, args.epochs + 1):
-            train_loss = train_epoch(model, train_loader, optimizer, device)
-            probs, val_loss = predict(model, val_loader, device)
+            train_loss = train_epoch(model, train_loader, optimizer, device, after_step=after_step if epoch == 1 else None,
+                                     fp_cost=args.fp_cost)
+            probs, val_loss = predict(model, val_loader, device, args.fp_cost)
             macro = evaluate(val_loader.dataset.target_labels(), probs).loc["macro"]
-            extra = {f"{name}_loss": predict(model, loader, device)[1] for name, loader in curves.items()}
+            extra = {f"{name}_loss": predict(model, loader, device, args.fp_cost)[1] for name, loader in curves.items()}
             lr = optimizer.param_groups[0]["lr"]
             scheduler.step(val_loss)
 

@@ -37,40 +37,57 @@ class CNN1D(nn.Module):
     Blocks of Conv1d -> BatchNorm -> ReLU -> MaxPool over time, like the LeNet-5 of Assignment 2 but 1D.
     Average and max pooling over the remaining time steps make the head independent of the window length.
     pool="avgmaxlast" also keeps the most recent step, which plain pooling cannot tell from older ones.
+    pool="last" keeps only the most recent step; pool="flatten" passes every remaining step to the head instead, as in LeNet; it then needs the window length.
+    pool_blocks: how many of the first conv layers may be followed by MaxPool (default: all).
+    pool_every: MaxPool after every n-th conv layer only, e.g. 2 for VGG-style pairs of convs (default: 1).
+    batchnorm: BatchNorm after every conv layer (default: on).
     """
 
     def __init__(
         self,
         in_channels: int,
-        filters: tuple[int, ...] = (32, 64, 128, 128),
+        filters: tuple[int, ...] = (16, 32, 64),
         kernel_size: int = 5,
         fc_hidden: int = 64,
         dropout: float = 0.3,
         pool: str = "avgmaxlast",
         nested: bool = False,
+        pool_blocks: int | None = None,
+        pool_every: int = 1,
+        window: int | None = None,
+        batchnorm: bool = True,
     ) -> None:
         super().__init__()
-        if pool not in ("avgmax", "avgmaxlast"):
+        if pool not in ("avgmax", "avgmaxlast", "last", "flatten"):
             raise ValueError(f"unknown CNN pooling {pool!r}")
+        if pool == "flatten" and window is None:
+            raise ValueError("pool='flatten' needs the window length")
+        pool_blocks = len(filters) if pool_blocks is None else pool_blocks
         if kernel_size % 2 == 0:
             raise ValueError("kernel_size must be odd to keep the sequence length")
         self.pool = pool
 
         blocks = []
-        for n_filters in filters:
-            blocks += [
-                nn.Conv1d(in_channels, n_filters, kernel_size, padding=kernel_size // 2, bias=False),
-                nn.BatchNorm1d(n_filters),
-                nn.ReLU(),
-                nn.MaxPool1d(2, ceil_mode=True),  # ceil_mode keeps short windows from shrinking to nothing
-            ]
+        length = window
+        for i, n_filters in enumerate(filters):
+            blocks.append(nn.Conv1d(in_channels, n_filters, kernel_size, padding=kernel_size // 2, bias=not batchnorm))
+            if batchnorm:
+                blocks.append(nn.BatchNorm1d(n_filters))
+            blocks.append(nn.ReLU())
+            if i < pool_blocks and (i + 1) % pool_every == 0:
+                blocks.append(nn.MaxPool1d(2, ceil_mode=True))  # ceil_mode keeps short windows from shrinking to nothing
+                length = None if length is None else -(-length // 2)
             in_channels = n_filters
         self.features = nn.Sequential(*blocks)
-        n_pooled = in_channels * (3 if pool == "avgmaxlast" else 2)
+        n_pooled = in_channels * {"avgmax": 2, "avgmaxlast": 3, "last": 1, "flatten": length}[pool]
         self.head = classifier_head(n_pooled, fc_hidden, dropout, nested)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         maps = self.features(x.transpose(1, 2))  # Conv1d expects (batch, channels, time)
+        if self.pool == "flatten":
+            return self.head(maps.flatten(1))
+        if self.pool == "last":
+            return self.head(maps[:, :, -1])
         parts = [maps.mean(dim=2), maps.amax(dim=2)]
         if self.pool == "avgmaxlast":
             parts.append(maps[:, :, -1])

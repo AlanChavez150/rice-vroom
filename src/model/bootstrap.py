@@ -1,4 +1,4 @@
-"""Is model A really better than model B? 95% intervals for the difference in test AUROC and Brier score.
+"""Is model A really better than model B? 95% intervals for the difference in test AUROC, Brier score and accuracy.
 
     python src/model/bootstrap.py runs/experiments/runs/gru_s1 runs/experiments/runs/gru_s2 \
         --vs runs/experiments/runs/xgb_s1 runs/experiments/runs/xgb_s2
@@ -34,9 +34,9 @@ def load(run_dirs: list[Path], dataset: str | None) -> tuple[np.ndarray, np.ndar
     return first["labels"][keep], first["group"][keep], [f["probs"][keep] for f in files]
 
 
-def scores(labels: np.ndarray, probs: np.ndarray, weights: np.ndarray) -> tuple[float, float]:
-    """Macro AUROC and Brier score over the labels, each window counted `weights` times."""
-    aurocs, briers = [], []
+def scores(labels: np.ndarray, probs: np.ndarray, weights: np.ndarray) -> tuple[float, float, float]:
+    """Macro AUROC, Brier score and accuracy (p cut at 0.5) over the labels, each window counted `weights` times."""
+    aurocs, briers, accuracies = [], [], []
     for i in range(len(LABELS)):
         known = ~np.isnan(labels[:, i]) & (weights > 0)
         y, p, w = labels[known, i], probs[known, i], weights[known]
@@ -44,7 +44,8 @@ def scores(labels: np.ndarray, probs: np.ndarray, weights: np.ndarray) -> tuple[
             aurocs.append(roc_auc_score(y, p, sample_weight=w))
         if len(y):
             briers.append(np.average((p - y) ** 2, weights=w))
-    return float(np.mean(aurocs)), float(np.mean(briers))
+            accuracies.append(np.average((p >= 0.5) == (y == 1), weights=w))
+    return float(np.mean(aurocs)), float(np.mean(briers)), float(np.mean(accuracies))
 
 
 def side(labels: np.ndarray, runs: list[np.ndarray], weights: np.ndarray) -> np.ndarray:
@@ -78,7 +79,7 @@ def main() -> None:
     print(f"A: {', '.join(r.name for r in args.runs)}")
     print(f"B: {', '.join(r.name for r in args.vs)}")
     print(f"test drives: {args.dataset or 'all'}, {n_groups} groups, {args.resamples} resamples")
-    for column, (metric, better) in enumerate([("AUROC", "higher"), ("Brier", "lower")]):
+    for column, (metric, better) in enumerate([("AUROC", "higher"), ("Brier", "lower"), ("Acc.", "higher")]):
         low, high = np.percentile(differences[:, column], [2.5, 97.5])
         wins = np.mean(differences[:, column] > 0 if better == "higher" else differences[:, column] < 0)
         print(f"{metric:6s} A - B = {observed[column]:+.4f}  95% interval [{low:+.4f}, {high:+.4f}]  "

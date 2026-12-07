@@ -159,6 +159,7 @@ def test_metrics_match_hand_computed_values():
     y, p = np.array([1.0, 0.0, 1.0, 0.0]), np.array([0.9, 0.8, 0.4, 0.1])
     result = metrics.binary_metrics(y, p)
     assert result["precision"] == 0.5
+    assert result["accuracy"] == 0.5
     assert result["auroc"] == 0.75
     assert result["brier"] == pytest.approx((0.01 + 0.64 + 0.36 + 0.01) / 4)
     assert result["brier_skill"] == pytest.approx(1 - 0.255 / 0.25)

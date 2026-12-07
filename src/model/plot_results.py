@@ -4,18 +4,19 @@
 
 Writes to results/figures/ (kept in git, so the README can show them), one figure per experiment that has been run:
 
-    models.png          AUROC and Brier skill of every model, radio inputs and with past throughput (compare)
-    inputs.png          input ablation: each radio indicator left out, throughput alone or added (inputs)
+    inputs.png          accuracy bars of the input ablation, with the baselines: each radio indicator left out, throughput alone or added (inputs)
     generalize.png      train on one dataset or a combination, test on each dataset (generalize)
     learnability.png    each dataset's own AUROC against how closely its throughput follows the signal
-    lookahead.png       AUROC against how far ahead the labels look (lookahead)
-    windows.png         AUROC against how many seconds of history the models see (windows)
-    applications.png    AUROC of each application and resolution, and applications.csv with the numbers (compare)
+    lookahead.png       accuracy and AUROC against how far ahead the labels look, with the baselines (lookahead)
+    windows.png         accuracy against how many seconds of history the models see, with the baselines (windows)
+    sizes.png           accuracy against the number of parameters (size_sweep, size_match)
+    applications.png    accuracy of each application and resolution, and applications.csv with the numbers (compare)
 
 Dots are the mean over the seeds; the horizontal lines span the seeds.
 """
 
 import argparse
+import json
 from pathlib import Path
 
 import matplotlib
@@ -27,7 +28,7 @@ import pandas as pd  # noqa: E402
 from matplotlib.colors import LinearSegmentedColormap  # noqa: E402
 
 from dataset import LABELLED_ROOT, PROJECT_ROOT, describe  # noqa: E402
-from schema import DATASETS  # noqa: E402
+from schema import DATASETS, LABELS  # noqa: E402
 
 # One colour per model in every figure (categorical slots of the reference palette, in order).
 COLORS = {"gru": "#257de0", "cnn": "#f47230", "xgb": "#00b894", "logreg": "#f2a600", "persist": "#ee7fac"}
@@ -44,6 +45,42 @@ def style(ax: plt.Axes, grid_axis: str = "x") -> None:
     for side in ("left", "bottom"):
         ax.spines[side].set_color("#c2c2c2")
     ax.tick_params(colors=MUTED, labelsize=9)
+
+
+def accuracy(labels: np.ndarray, probs: np.ndarray) -> float:
+    """Macro accuracy: per label, the share of known windows classified right at p >= 0.5; mean over labels."""
+    return float(np.mean([np.mean((probs[known, i] >= 0.5) == (labels[known, i] == 1))
+                          for i in range(labels.shape[1]) for known in [~np.isnan(labels[:, i])]]))
+
+
+def existing(runs: pd.DataFrame, run_root: Path) -> pd.DataFrame:
+    """Only the rows whose run folder is there (runs being re-made are left out until they finish)."""
+    keep = [(run_root / f"{name}_s{seed}" / "summary.json").exists() for name, seed in zip(runs["name"], runs["seed"])]
+    return runs[keep].reset_index(drop=True)
+
+
+def add_accuracy(runs: pd.DataFrame, run_root: Path) -> pd.DataFrame:
+    """Fill test_accuracy from test_predictions.npz for runs made before test.py reported it."""
+    runs = runs.copy()
+    if "test_accuracy" not in runs:
+        runs["test_accuracy"] = np.nan
+    for index, row in runs[runs["test_accuracy"].isna()].iterrows():
+        f = np.load(run_root / f"{row['name']}_s{row['seed']}" / "test_predictions.npz")
+        runs.loc[index, "test_accuracy"] = accuracy(f["labels"], f["probs"])
+    return runs
+
+
+def baseline_lines(ax: plt.Axes, values: dict[str, float], vertical: bool = False) -> None:
+    """Dotted reference lines, labelled at the end of the axis."""
+    for name, value in values.items():
+        if vertical:
+            ax.axvline(value, color=MUTED, linewidth=1, linestyle=":")
+            ax.annotate(name, (value, 1), xycoords=("data", "axes fraction"), xytext=(3, -10),
+                        textcoords="offset points", fontsize=8, color=MUTED, rotation=90, va="top")
+        else:
+            ax.axhline(value, color=MUTED, linewidth=1, linestyle=":")
+            ax.annotate(name, (1, value), xycoords=("axes fraction", "data"), xytext=(4, 0),
+                        textcoords="offset points", ha="left", va="center", fontsize=8, color=MUTED)
 
 
 def spread(runs: pd.DataFrame, column: str) -> pd.DataFrame:
@@ -65,39 +102,35 @@ def dot_rows(ax: plt.Axes, table: pd.DataFrame, labels: list[str]) -> None:
     style(ax)
 
 
-def plot_models(runs: pd.DataFrame, output: Path) -> None:
-    names = {name: f"{NAMES[model]}" + (" + past throughput" if "radio+dl" in name else "")
-             for name, model in runs.groupby("name", sort=False)["model"].first().items()}
-    fig, axes = plt.subplots(1, 2, figsize=(11, 4.2), sharey=True)
-    for ax, (column, title) in zip(axes, [("test_auroc", "AUROC (higher is better)"),
-                                          ("test_brier_skill", "Brier skill (higher is better)")]):
-        table = spread(runs, column).sort_values("mean", ascending=False)
-        if ax is axes[0]:
-            order = table.index
-        dot_rows(ax, table.loc[order], [names[name] for name in order])
-        ax.set_title(title, loc="left", fontsize=10, color=TEXT)
-    fig.suptitle("Models on the Salzburg + Berlin test drives (radio inputs unless noted)", x=0.01, ha="left",
-                 fontsize=11, color=TEXT)
-    save(fig, output)
-
-
-def plot_inputs(runs: pd.DataFrame, output: Path) -> None:
-    label = {"radio": "RSRP, RSRQ, SINR, RSSI", "radio+dl": "radio + past throughput", "dl": "past throughput only"}
+def plot_inputs(runs: pd.DataFrame, output: Path, run_root: Path) -> None:
+    """Grouped bars of test accuracy per input set; the bars start at the always-the-common-answer baseline."""
+    runs = add_accuracy(runs, run_root)
+    label = {"radio": "all 4 radio\nvalues", "radio+dl": "radio +\npast throughput", "dl": "past throughput\nonly"}
     runs = runs.assign(inputs=runs["name"].str.split("_", n=1).str[1].fillna("radio"))
-    settings = list(dict.fromkeys(runs["inputs"]))
-    fig, ax = plt.subplots(figsize=(8, 4.2))
-    y = np.arange(len(settings))[::-1]
-    for offset, model in zip((0.15, -0.15), ("gru", "cnn")):
-        own = runs[runs["model"] == model].groupby("inputs")["test_auroc"].agg(["mean", "min", "max"])
+    settings = ["radio", "radio-RSRP", "radio-RSRQ", "radio-SINR", "radio-RSSI", "dl", "radio+dl"]
+    floor = 0.82  # the bars differ by under 0.03; from 0 they would look equal
+    compare = add_accuracy(existing(pd.read_csv(run_root.parent / "compare.csv"), run_root), run_root)
+    references = compare.groupby("name")["test_accuracy"].mean()
+    fig, ax = plt.subplots(figsize=(9, 4.4))
+    x = np.arange(len(settings))
+    width = 0.38
+    for offset, model in zip((-width / 2, width / 2), ("gru", "cnn")):
+        own = runs[runs["model"] == model].groupby("inputs")["test_accuracy"].agg(["mean", "min", "max"])
         own = own.reindex(settings)
-        ax.hlines(y + offset, own["min"], own["max"], color=COLORS[model], linewidth=2)
-        ax.plot(own["mean"], y + offset, "o", color=COLORS[model], markersize=7, markeredgecolor="white",
-                markeredgewidth=1.5, label=NAMES[model])
-    ax.set_yticks(y, [label.get(s, s.replace("radio-", "radio without ")) for s in settings])
-    ax.set_xlabel("test AUROC, Salzburg + Berlin", color=MUTED)
-    ax.legend(frameon=False, fontsize=9, loc="lower right")
-    style(ax)
-    ax.set_title("Which inputs matter", loc="left", fontsize=11, color=TEXT)
+        ax.bar(x + offset, own["mean"] - floor, bottom=floor, width=width - 0.04, color=COLORS[model],
+               label=NAMES[model], edgecolor="white", linewidth=1)
+        ax.vlines(x + offset, own["min"], own["max"], color=TEXT, linewidth=1)
+        for xi, value, top in zip(x + offset, own["mean"], own["max"]):
+            ax.annotate(f"{value:.3f}", (xi, top), xytext=(0, 3), textcoords="offset points", ha="center",
+                        fontsize=7, color=MUTED)
+    baseline_lines(ax, {f"XGBoost, radio\n{references['xgb']:.3f}": references["xgb"],
+                        f"Persistence, past\nthroughput {references['persist']:.3f}": references["persist"]})
+    ax.set_xticks(x, [label.get(s, s.replace("radio-", "radio\nwithout ")) for s in settings], fontsize=8.5)
+    ax.set_ylim(floor, 0.915)
+    ax.set_ylabel("test accuracy, Salzburg + Berlin", color=MUTED)
+    ax.legend(frameon=False, fontsize=9, loc="upper left")
+    style(ax, "y")
+    ax.set_title(f"Which inputs matter  (the axis starts at {floor})", loc="left", fontsize=11, color=TEXT)
     save(fig, output)
 
 
@@ -132,7 +165,7 @@ def plot_generalize(runs: pd.DataFrame, output: Path) -> None:
 
 def plot_learnability(runs: pd.DataFrame, output: Path) -> None:
     """Each dataset's own test AUROC (trained on itself) against how closely its throughput follows SINR."""
-    stats = describe(LABELLED_ROOT).set_index("dataset")
+    stats = describe(LABELLED_ROOT).set_index("dataset").loc[DATASETS]  # not the "irish (download)" subset row
     fig, ax = plt.subplots(figsize=(6.5, 4.5))
     for model, marker in (("cnn", "s"), ("gru", "o")):  # GRU on top where they coincide
         own = runs[runs["model"] == model]
@@ -158,61 +191,109 @@ def plot_learnability(runs: pd.DataFrame, output: Path) -> None:
     save(fig, output)
 
 
-def plot_lookahead(runs: pd.DataFrame, output: Path) -> None:
+def plot_lookahead(runs: pd.DataFrame, output: Path, run_root: Path) -> None:
+    runs = add_accuracy(runs, run_root)
     runs = runs.assign(ahead=runs["name"].str.extract(r"ahead(\d+)s", expand=False).astype(float).fillna(20).astype(int))
+    aheads = sorted(runs["ahead"].unique())
     fig, axes = plt.subplots(1, 2, figsize=(10, 4))
-    for ax, (column, title) in zip(axes, [("test_auroc", "AUROC"), ("test_brier_skill", "Brier skill")]):
-        for model in ("gru", "cnn", "persist"):
+    for ax, (column, title) in zip(axes, [("test_accuracy", "Accuracy"), ("test_auroc", "AUROC")]):
+        for model in ("gru", "cnn", "xgb", "persist"):
             own = runs[runs["model"] == model].groupby("ahead")[column].mean()
+            if own.empty:
+                continue
             ax.plot(own.index, own.to_numpy(), color=COLORS[model], linewidth=2, marker="o", markersize=8,
                     markeredgecolor="white", markeredgewidth=1.5, label=NAMES[model])
-        ax.set_xticks(sorted(runs["ahead"].unique()))
+        ax.set_xticks(aheads)
         ax.set_xlabel("seconds ahead that the label covers", color=MUTED)
         ax.set_title(f"{title} (higher is better)", loc="left", fontsize=10, color=TEXT)
         style(ax, "y")
-    axes[0].legend(frameon=False, fontsize=9)
+    axes[0].legend(frameon=False, fontsize=8)
+    fig.suptitle("How far ahead we predict", x=0.01, ha="left", fontsize=11, color=TEXT)
     save(fig, output)
 
 
-def plot_windows(runs: pd.DataFrame, output: Path) -> None:
+def plot_windows(runs: pd.DataFrame, output: Path, run_root: Path) -> None:
+    runs = add_accuracy(runs, run_root)
     runs = runs.assign(window=runs["name"].str.extract(r"window(\d+)", expand=False).astype(float).fillna(40))
+    compare = add_accuracy(existing(pd.read_csv(run_root.parent / "compare.csv"), run_root), run_root)
     fig, ax = plt.subplots(figsize=(6.5, 4))
-    for model in ("gru", "cnn"):
-        own = runs[runs["model"] == model].groupby("window")["test_auroc"].agg(["mean", "min", "max"])
+    for model in ("gru", "cnn", "xgb"):
+        own = runs[runs["model"] == model].groupby("window")["test_accuracy"].agg(["mean", "min", "max"])
+        if own.empty:
+            continue
         ax.fill_between(own.index, own["min"], own["max"], color=COLORS[model], alpha=0.15, linewidth=0)
         ax.plot(own.index, own["mean"], color=COLORS[model], linewidth=2, marker="o", markersize=8,
                 markeredgecolor="white", markeredgewidth=1.5, label=NAMES[model])
+    persist = compare.groupby("name")["test_accuracy"].mean()["persist"]
+    baseline_lines(ax, {f"Persistence\n{persist:.3f}": persist})
     ax.set_xticks(sorted(runs["window"].unique()))
     ax.set_xlabel("seconds of history the model sees", color=MUTED)
-    ax.set_ylabel("test AUROC, Salzburg + Berlin", color=MUTED)
-    ax.legend(frameon=False, fontsize=9)
+    ax.set_ylabel("test accuracy, Salzburg + Berlin", color=MUTED)
+    ax.legend(frameon=False, fontsize=9, loc="upper left")
     style(ax, "y")
     ax.set_title("How much history is needed", loc="left", fontsize=11, color=TEXT)
     save(fig, output)
 
 
+def plot_sizes(root: Path, output: Path) -> None:
+    """Test accuracy against parameter count, from size_sweep, size_match and compare (same runs, any table)."""
+    tables = [root / f"{name}.csv" for name in ("size_sweep", "size_match", "compare")]
+    if not all(table.exists() for table in tables):
+        print("skipped sizes.png: run experiments.py size_sweep, size_match and compare first")
+        return
+    runs = existing(pd.concat([pd.read_csv(table) for table in tables]).drop_duplicates(["name", "seed"]), root / "runs")
+    runs = add_accuracy(runs.reset_index(drop=True), root / "runs")
+    runs = runs[runs["model"].isin(["gru", "cnn"]) & ~runs["name"].str.contains("radio")]
+    runs["parameters"] = [
+        json.loads((root / "runs" / f"{name}_s{seed}" / "summary.json").read_text())["parameters"]
+        for name, seed in zip(runs["name"], runs["seed"])
+    ]
+    references = add_accuracy(existing(pd.read_csv(root / "compare.csv"), root / "runs"), root / "runs").groupby("name")["test_accuracy"].mean()
+    fig, ax = plt.subplots(figsize=(6.5, 4))
+    for model in ("gru", "cnn"):
+        own = runs[runs["model"] == model].groupby("parameters")["test_accuracy"].agg(["mean", "min", "max"])
+        ax.fill_between(own.index, own["min"], own["max"], color=COLORS[model], alpha=0.15, linewidth=0)
+        ax.plot(own.index, own["mean"], color=COLORS[model], linewidth=2, marker="o", markersize=7,
+                markeredgecolor="white", markeredgewidth=1.5, label=NAMES[model])
+    for model in ("xgb", "logreg"):
+        ax.axhline(references[model], color=MUTED, linewidth=1, linestyle=":")
+        ax.annotate(NAMES[model], (1, references[model]), xycoords=("axes fraction", "data"), xytext=(-4, 3),
+                    textcoords="offset points", ha="right", fontsize=8, color=MUTED)
+    ax.set_xscale("log")
+    ax.set_xlabel("trainable parameters", color=MUTED)
+    ax.set_ylabel("test accuracy, Salzburg + Berlin", color=MUTED)
+    ax.legend(frameon=False, fontsize=9, loc="lower right", bbox_to_anchor=(1, 0.12))
+    style(ax, "y")
+    ax.set_title("How small the networks can be", loc="left", fontsize=11, color=TEXT)
+    save(fig, output)
+
+
 def plot_applications(runs: pd.DataFrame, output: Path, run_root: Path) -> None:
-    """Test AUROC per label for the main models, from their test_metrics.csv; also writes the numbers as CSV."""
+    """Test accuracy per label for the main models and baselines, from test_predictions.npz; also writes a CSV."""
     rows = []
     for _, run in runs[runs["name"].isin(["gru", "cnn", "xgb", "persist"])].iterrows():
-        metrics = pd.read_csv(run_root / f"{run['name']}_s{run['seed']}" / "test_metrics.csv")
-        metrics = metrics[(metrics["dataset"] == "all") & (metrics["output"] != "macro")]
-        rows.append(metrics.assign(model=run["model"]))
-    table = pd.concat(rows).groupby(["output", "model"], sort=False)[["positive_rate", "auroc", "brier_skill"]].mean()
+        f = np.load(run_root / f"{run['name']}_s{run['seed']}" / "test_predictions.npz")
+        for i, label in enumerate(LABELS):
+            known = ~np.isnan(f["labels"][:, i])
+            y, p = f["labels"][known, i], f["probs"][known, i]
+            rows.append({"output": label, "model": run["model"], "positive_rate": y.mean(),
+                         "accuracy": np.mean((p >= 0.5) == (y == 1))})
+    table = pd.DataFrame(rows).groupby(["output", "model"], sort=False).mean()
     table.round(3).to_csv(output.with_suffix(".csv"))
 
-    labels = list(dict.fromkeys(table.index.get_level_values("output")))
     fig, ax = plt.subplots(figsize=(8, 5))
-    y = np.arange(len(labels))[::-1]
-    for model in ("gru", "cnn", "xgb", "persist"):
-        values = table.xs(model, level="model").reindex(labels)["auroc"]
-        ax.plot(values, y, "o", color=COLORS[model], markersize=8, markeredgecolor="white", markeredgewidth=1.5,
+    y = np.arange(len(LABELS))[::-1]
+    for offset, model in zip((0.24, 0.08, -0.08, -0.24), ("gru", "cnn", "xgb", "persist")):
+        values = table.xs(model, level="model").reindex(LABELS)["accuracy"]
+        ax.plot(values, y + offset, "o", color=COLORS[model], markersize=8, markeredgecolor="white", markeredgewidth=1.5,
                 label=NAMES[model])
-    rates = table.xs("gru", level="model").reindex(labels)["positive_rate"]
-    ax.set_yticks(y, [f"{label.replace('_', ' ')}  ({rate:.0%} are 1)" for label, rate in zip(labels, rates)])
-    ax.set_xlabel("test AUROC, Salzburg + Berlin (radio inputs)", color=MUTED)
+    rates = table.xs("gru", level="model").reindex(LABELS)["positive_rate"]
+    ax.set_yticks(y, [f"{label.replace('_', ' ')}  ({rate:.0%} are 1)" for label, rate in zip(LABELS, rates)])
+    ax.set_xlabel("test accuracy, Salzburg + Berlin (networks and XGBoost: radio inputs)", color=MUTED)
     ax.legend(frameon=False, fontsize=9, loc="lower left")
     style(ax)
+    for yi in y[:-1]:
+        ax.axhline(yi - 0.5, color=GRID, linewidth=0.8)
     ax.set_title("By application and resolution", loc="left", fontsize=11, color=TEXT)
     save(fig, output)
 
@@ -226,9 +307,8 @@ def save(fig: plt.Figure, output: Path, tight: bool = True) -> None:
     print(f"wrote {output}")
 
 
-PLOTS = {"compare": ("models", plot_models), "inputs": ("inputs", plot_inputs),
-         "generalize": ("generalize", plot_generalize), "lookahead": ("lookahead", plot_lookahead),
-         "windows": ("windows", plot_windows)}
+PLOTS = {"inputs": "inputs", "generalize": "generalize", "lookahead": "lookahead",
+         "windows": "windows"}
 
 
 def main() -> None:
@@ -238,17 +318,26 @@ def main() -> None:
     parser.add_argument("-o", "--output", type=Path, default=PROJECT_ROOT / "results" / "figures",
                         help="figure folder (default: results/figures/)")
     args = parser.parse_args()
-    extra = {"generalize": ("learnability", plot_learnability),
-             "compare": ("applications", lambda runs, out: plot_applications(runs, out, args.input / "runs"))}
-    for experiment, (name, plot) in PLOTS.items():
+    run_root = args.input / "runs"
+    plots = {"inputs": lambda runs, out: plot_inputs(runs, out, run_root),
+             "generalize": plot_generalize,
+             "lookahead": lambda runs, out: plot_lookahead(runs, out, run_root),
+             "windows": lambda runs, out: plot_windows(runs, out, run_root)}
+    extra = {"generalize": ("learnability", plot_learnability)}
+    compare = args.input / "compare.csv"
+    if compare.exists():
+        plot_applications(existing(pd.read_csv(compare), run_root), args.output / "applications.png", run_root)
+    for experiment, name in PLOTS.items():
+        plot = plots[name]
         table = args.input / f"{experiment}.csv"
         if table.exists():
-            plot(pd.read_csv(table), args.output / f"{name}.png")
+            plot(existing(pd.read_csv(table), run_root), args.output / f"{name}.png")
             if experiment in extra:
                 extra_name, extra_plot = extra[experiment]
-                extra_plot(pd.read_csv(table), args.output / f"{extra_name}.png")
+                extra_plot(existing(pd.read_csv(table), run_root), args.output / f"{extra_name}.png")
         else:
             print(f"skipped {name}.png: run experiments.py {experiment} first")
+    plot_sizes(args.input, args.output / "sizes.png")
 
 
 if __name__ == "__main__":
