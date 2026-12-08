@@ -92,8 +92,26 @@ def reference(ax, value: float, text: str, where: str = "right") -> None:
                 ha=ha, va="bottom", fontsize=SMALL, color=MUTED)
 
 
+def align_left(fig: plt.Figure) -> None:
+    """Start each title, and each legend placed above a plot, at the left edge of the y-axis label rather than at
+    the axis line, so they do not stick out to the right and leave empty space there."""
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    for ax in fig.axes:
+        if not ax.get_ylabel():  # colour bars
+            continue
+        left = ax.transAxes.inverted().transform((ax.yaxis.get_tightbbox(renderer).x0, 0))[0]
+        ax._left_title.set_x(left)  # titles use loc="left", which matplotlib keeps in its own text object
+        legend = ax.get_legend()
+        if legend is not None:
+            anchor = legend.get_bbox_to_anchor().transformed(ax.transAxes.inverted())
+            if anchor.y0 > 0.9:  # above the plot
+                legend.set_bbox_to_anchor((left - 0.01, anchor.y0), transform=ax.transAxes)
+
+
 def save(fig: plt.Figure, name: str) -> None:
     OUT.mkdir(parents=True, exist_ok=True)
+    align_left(fig)
     fig.savefig(OUT / name, dpi=300, facecolor="white", bbox_inches="tight", pad_inches=0.08)
     plt.close(fig)
     print(f"wrote {OUT / name}")
@@ -276,7 +294,7 @@ def plot_throughput() -> None:
         ax.plot(seconds, np.arange(1, len(seconds) + 1) / len(seconds), color=colors[i], label=DATASET_NAMES[name])
     ax.set_xscale("log")
     ax.set_xlabel("throughput in 1 s (Mbps)")
-    ax.set_ylabel("share of seconds ≤ x")
+    ax.set_ylabel("CDF")
     ax.set_ylim(0, 1.01)
     ax.legend(ncols=3, loc="lower left", bbox_to_anchor=(0, 1.0), handlelength=1.0, columnspacing=0.9,
               handletextpad=0.4, fontsize=SMALL)
@@ -298,7 +316,7 @@ def plot_throughput() -> None:
     ax.set_yscale("log")
     ax.set_xticks(range(len(ticks)), ticks, color=TEXT, fontsize=SMALL, rotation=35, ha="right", rotation_mode="anchor")
     ax.tick_params(axis="x", length=0)
-    ax.set_ylabel("drive median (Mbps)")
+    ax.set_ylabel("median (Mbps)")
     ax.set_title("Throughput per drive")
     ax.annotate("bar = median; (drives);\nBerlin: 17 of 58 drives have downlink", (0, 0), xycoords="axes fraction",
                 xytext=(0, -118), va="top", textcoords="offset points", fontsize=SMALL - 1, color=MUTED)
@@ -335,7 +353,7 @@ def plot_lookahead() -> None:
             own = runs[runs["model"] == model].groupby("ahead")[column].mean()
             line(ax, own.index, own.to_numpy(), model)
         ax.set_xticks(sorted(runs["ahead"].unique()))
-        ax.set_xlabel("seconds ahead the label covers")
+        ax.set_xlabel("look-ahead time (s)")
         ax.set_ylabel(f"test {title.lower() if title == 'Accuracy' else title}")
         if where == "above":
             ax.legend(ncols=2, loc="lower left", bbox_to_anchor=(-0.02, 1.0), handlelength=1.4, columnspacing=1.0)
@@ -392,10 +410,10 @@ def plot_loss() -> None:
                         fontsize=SMALL, color=MUTED)
         ax.plot([], [], "o", color=COLORS[model], label="plain, threshold k/(k+1)")
         ax.plot([], [], "o", color=TEXT, markerfacecolor="none", label="weighted loss, cost k")
-        ax.set_title(f"{NAMES[model]}: weighted loss vs threshold", pad=96)
+        ax.set_title(f"{NAMES[model]}: weighted loss vs threshold", pad=110)
         ax.set_xlabel("missed (1s answered \"no\")")
         ax.set_ylabel("false \"supported\"\n(0s answered \"yes\")")
-        ax.legend(loc="lower left", bbox_to_anchor=(-0.02, 1.0), fontsize=SMALL, handlelength=1.4, labelspacing=0.3)
+        ax.legend(loc="lower left", bbox_to_anchor=(-0.02, 1.05), fontsize=SMALL, handlelength=1.4, labelspacing=0.3)
         style(ax, "both")
         save(fig, f"loss_{model}.png")
 
