@@ -169,31 +169,31 @@ def plot_accuracy_by_label() -> None:
 
 
 def plot_inputs() -> None:
-    """Horizontal bars, so the figure is square and the setting names are written out."""
+    """Square, with vertical bars; the two reference lines are named in the legend."""
     runs = table("inputs")
     runs = runs.assign(inputs=runs["name"].str.split("_", n=1).str[1].fillna("radio"))
-    settings = {"radio": "all 4 radio", "radio-RSRP": "no RSRP", "radio-RSRQ": "no RSRQ", "radio-SINR": "no SINR",
-                "radio-RSSI": "no RSSI", "dl": "past DL only", "radio+dl": "radio + past DL"}
+    settings = {"radio": "all 4\nradio", "radio-RSRP": "no\nRSRP", "radio-RSRQ": "no\nRSRQ", "radio-SINR": "no\nSINR",
+                "radio-RSSI": "no\nRSSI", "dl": "past\nDL", "radio+dl": "radio\n+ DL"}
     references = compare_runs().groupby("name")["test_accuracy"].mean()
-    floor, height = 0.82, 0.4
-    fig, ax = plt.subplots(figsize=(W, W))
-    y = np.arange(len(settings))
-    for offset, model in ((-height / 2, "gru"), (height / 2, "cnn")):
+    floor, width = 0.82, 0.4
+    fig, ax = plt.subplots(figsize=(W + 0.6, W + 0.6))
+    x = np.arange(len(settings))
+    for offset, model in ((-width / 2, "gru"), (width / 2, "cnn")):
         values = runs[runs["model"] == model].groupby("inputs")["test_accuracy"].mean().reindex(list(settings))
-        ax.barh(y + offset, values - floor, left=floor, height=height - 0.03, color=COLORS[model], label=NAMES[model])
-    for key, name in (("persist", "Naive"), ("xgb", "XGBoost,\nradio")):
-        ax.axvline(references[key], color=MUTED, linewidth=1.4, linestyle=":")
-        ax.annotate(f"{name}\n{references[key]:.3f}", (references[key], -0.55), xytext=(5, 0), textcoords="offset points",
-                    ha="left", va="bottom", fontsize=SMALL - 1, color=MUTED, linespacing=1.1)
-    ax.set_yticks(y, list(settings.values()), color=TEXT)
-    ax.tick_params(axis="y", length=0)
-    ax.set_ylim(len(settings) - 0.5, -2.3)
-    ax.set_xlim(floor, 0.912)
-    ax.set_xticks([0.82, 0.84, 0.86, 0.88, 0.90])
-    ax.set_xlabel(f"test accuracy  (axis from {floor})")
-    ax.legend(ncols=2, loc="lower left", bbox_to_anchor=(-0.02, 1.0), handlelength=1.0, columnspacing=1.0)
-    ax.set_title("Which inputs matter", pad=52)
-    style(ax, "x")
+        ax.bar(x + offset, values - floor, bottom=floor, width=width - 0.03, color=COLORS[model], label=NAMES[model])
+    ax.axhline(references["xgb"], color=COLORS["xgb"], linewidth=2.5, linestyle=(0, (5, 3)),
+               label=f"XGBoost, radio ({references['xgb']:.3f})")
+    ax.axhline(references["persist"], color=COLORS["persist"], linewidth=2.5, linestyle=(0, (1.5, 2)),
+               label=f"Naive ({references['persist']:.3f})")
+    ax.set_xticks(x, list(settings.values()), color=TEXT, fontsize=SMALL)
+    ax.tick_params(axis="x", length=0)
+    ax.set_xlim(-0.6, len(settings) - 0.4)
+    ax.set_ylim(floor, 0.912)
+    ax.set_ylabel("test accuracy")
+    ax.legend(ncols=2, loc="lower left", bbox_to_anchor=(-0.02, 1.0), handlelength=1.6, columnspacing=1.0,
+              fontsize=SMALL)
+    ax.set_title(f"Which inputs matter  (axis from {floor})", pad=78)
+    style(ax)
     save(fig, "inputs.png")
 
 
