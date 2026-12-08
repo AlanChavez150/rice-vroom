@@ -58,6 +58,13 @@ plt.rcParams.update({
 MODELS_TEXT = {"font.size": 17, "axes.titlesize": 18, "axes.labelsize": 17, "xtick.labelsize": 16, "ytick.labelsize": 16}
 
 
+SCALE = 0.8  # every figure but the model bar chart is drawn this much smaller, so the text is larger on the poster
+
+
+def size(width: float, height: float) -> tuple:
+    return width * SCALE, height * SCALE
+
+
 def style(ax: plt.Axes, grid_axis: str = "y") -> None:
     ax.grid(axis=grid_axis, color=GRID, linewidth=0.8)
     ax.set_axisbelow(True)
@@ -142,7 +149,7 @@ def plot_accuracy_by_label() -> None:
                          "accuracy": np.mean((p >= 0.5) == (y == 1))})
     means = pd.DataFrame(rows).groupby(["label", "model"]).mean()
     models, floor, width = ["gru", "cnn", "xgb", "persist"], 0.65, 0.21
-    fig, ax = plt.subplots(figsize=(9.0, 5.0))
+    fig, ax = plt.subplots(figsize=(9.0, 5.0))  # many labels: kept at full size
     x = np.arange(len(LABELS))
     for k, model in enumerate(models):
         values = means.xs(model, level="model").reindex(LABELS)["accuracy"]
@@ -173,11 +180,11 @@ def plot_inputs() -> None:
     """Square, with vertical bars; the two reference lines are named in the legend."""
     runs = table("inputs")
     runs = runs.assign(inputs=runs["name"].str.split("_", n=1).str[1].fillna("radio"))
-    settings = {"radio": "all 4\nradio", "radio-RSRP": "no\nRSRP", "radio-RSRQ": "no\nRSRQ", "radio-SINR": "no\nSINR",
-                "radio-RSSI": "no\nRSSI", "dl": "past\nDL", "radio+dl": "radio\n+ DL"}
+    settings = {"radio": "all radio", "radio-RSRP": "no RSRP", "radio-RSRQ": "no RSRQ", "radio-SINR": "no SINR",
+                "radio-RSSI": "no RSSI", "dl": "past DL", "radio+dl": "radio + DL"}
     references = compare_runs().groupby("name")["test_accuracy"].mean()
     floor, width = 0.82, 0.4
-    fig, ax = plt.subplots(figsize=(7.3, 5.6))
+    fig, ax = plt.subplots(figsize=size(7.3, 5.6))
     x = np.arange(len(settings))
     for offset, model in ((-width / 2, "gru"), (width / 2, "cnn")):
         values = runs[runs["model"] == model].groupby("inputs")["test_accuracy"].mean().reindex(list(settings))
@@ -186,7 +193,8 @@ def plot_inputs() -> None:
                label=f"XGBoost, radio ({references['xgb']:.3f})")
     ax.axhline(references["persist"], color=COLORS["persist"], linewidth=2.5, linestyle=(0, (1.5, 2)),
                label=f"Naive ({references['persist']:.3f})")
-    ax.set_xticks(x, list(settings.values()), color=TEXT, fontsize=SMALL)
+    ax.set_xticks(x, list(settings.values()), color=TEXT, fontsize=SMALL, rotation=35, ha="right",
+                  rotation_mode="anchor")
     ax.tick_params(axis="x", length=0)
     ax.set_xlim(-0.6, len(settings) - 0.4)
     ax.set_ylim(floor, 0.912)
@@ -201,7 +209,7 @@ def plot_inputs() -> None:
 def plot_generalize() -> None:
     runs = existing(pd.read_csv(ROOT / "generalize.csv"), RUNS)
     for model in ("gru", "cnn"):
-        fig, ax = plt.subplots(figsize=(W + 0.6, 1.25 * W))
+        fig, ax = plt.subplots(figsize=(W + 0.6, 1.25 * W))  # many numbers: kept at full size
         own = runs[runs["model"] == model].copy()
         own["train"] = own["name"].str.split("_", n=1).str[1].fillna("salzburg+berlin")
         matrix = own.groupby("train", sort=False)[[f"{d}_stream_auroc" for d in DATASETS]].mean()
@@ -232,7 +240,7 @@ def plot_generalize() -> None:
 def plot_learnability() -> None:
     runs = existing(pd.read_csv(ROOT / "generalize.csv"), RUNS)
     stats = describe(LABELLED_ROOT).set_index("dataset").loc[DATASETS]
-    fig, ax = plt.subplots(figsize=(W + 1.3, H + 0.9))
+    fig, ax = plt.subplots(figsize=size(W + 2.6, H + 1.3))
     for model, marker in (("cnn", "s"), ("gru", "o")):
         own = runs[runs["model"] == model]
         x = [stats.loc[d, "sinr_tput_corr"] for d in stats.index]
@@ -241,16 +249,16 @@ def plot_learnability() -> None:
                 linestyle="none", markersize=11)
         if model == "gru":
             for d, xi, yi in zip(stats.index, x, y):
-                offset, ha, va = {"salzburg": ((0, -16), "center", "top"), "irish": ((0, 14), "center", "bottom"),
+                offset, ha, va = {"salzburg": ((12, 0), "left", "center"), "irish": ((0, 14), "center", "bottom"),
                                   "berlin": ((-12, 0), "right", "center")}.get(d, ((12, 0), "left", "center"))
                 ax.annotate(DATASET_NAMES[d], (xi, yi), xytext=offset, textcoords="offset points", ha=ha, va=va,
                             color=TEXT, fontsize=SMALL + 1)
     ax.axhline(0.5, color="#c2c2c2", linewidth=1.2, linestyle=(0, (3, 3)))
     ax.annotate("guessing", (0.99, 0.5), xycoords=("axes fraction", "data"), xytext=(0, 4), textcoords="offset points",
                 ha="right", fontsize=SMALL, color=MUTED)
-    ax.set_xlim(-0.08, 0.95)
+    ax.set_xlim(-0.08, 1.2)
     ax.set_ylim(0.42, 1.0)
-    ax.set_xticks([0, 0.25, 0.5, 0.75])
+    ax.set_xticks([0, 0.4, 0.8], ["0", "0.4", "0.8"])
     ax.set_xlabel("SINR–throughput correlation")
     ax.set_ylabel("streaming AUROC")
     ax.legend(loc="center right")
@@ -262,7 +270,7 @@ def plot_learnability() -> None:
 def plot_throughput() -> None:
     drives = tput.load(LABELLED_ROOT)
     colors, floor = tput.COLORS, tput.FLOOR
-    fig, ax = plt.subplots(figsize=(W + 0.9, H + 0.6))
+    fig, ax = plt.subplots(figsize=size(W + 0.9, H + 0.6))
     for i, name in enumerate(tput.DATASETS):
         seconds = np.sort(np.clip(np.concatenate(drives[name]), floor, None))
         ax.plot(seconds, np.arange(1, len(seconds) + 1) / len(seconds), color=colors[i], label=DATASET_NAMES[name])
@@ -278,7 +286,7 @@ def plot_throughput() -> None:
     style(ax, "both")
     save(fig, "throughput_per_second.png")
 
-    fig, ax = plt.subplots(figsize=(W + 1.2, H + 0.6))
+    fig, ax = plt.subplots(figsize=size(W + 1.2, H + 0.6))
     rng = np.random.default_rng(0)
     ticks = []
     for i, name in enumerate(tput.DATASETS):
@@ -302,7 +310,7 @@ def plot_windows() -> None:
     runs = table("windows")
     runs = runs.assign(window=runs["name"].str.extract(r"window(\d+)", expand=False).astype(float).fillna(40))
     naive = compare_runs().groupby("name")["test_accuracy"].mean()["persist"]
-    fig, ax = plt.subplots(figsize=(W, H))
+    fig, ax = plt.subplots(figsize=size(W, H))
     for model in ("gru", "cnn", "xgb"):
         own = runs[runs["model"] == model].groupby("window")["test_accuracy"].mean()
         line(ax, own.index, own.to_numpy(), model)
@@ -310,8 +318,9 @@ def plot_windows() -> None:
     ax.set_xticks([5, 20, 40, 60])
     ax.set_xlabel("seconds of history")
     ax.set_ylabel("test accuracy")
-    ax.legend(loc="lower right", bbox_to_anchor=(1, 0.14), handlelength=1.4)
-    ax.set_title("How much history is needed")
+    ax.legend(ncols=3, loc="lower left", bbox_to_anchor=(-0.04, 0.98), handlelength=1.0, columnspacing=0.8,
+              handletextpad=0.4, fontsize=SMALL)
+    ax.set_title("How much history is needed", pad=44)
     style(ax)
     save(fig, "windows.png")
 
@@ -321,7 +330,7 @@ def plot_lookahead() -> None:
     runs = runs.assign(ahead=runs["name"].str.extract(r"ahead(\d+)s", expand=False).astype(float).fillna(20))
     for column, title, name, where in [("test_accuracy", "Accuracy", "lookahead_accuracy", "above"),
                                        ("test_auroc", "AUROC", "lookahead_auroc", "above")]:
-        fig, ax = plt.subplots(figsize=(W, H))
+        fig, ax = plt.subplots(figsize=size(W, H))
         for model in ("gru", "cnn", "xgb", "persist"):
             own = runs[runs["model"] == model].groupby("ahead")[column].mean()
             line(ax, own.index, own.to_numpy(), model)
@@ -346,7 +355,7 @@ def plot_sizes() -> None:
     runs["parameters"] = [json.loads((RUNS / f"{n}_s{s}" / "summary.json").read_text())["parameters"]
                           for n, s in zip(runs["name"], runs["seed"])]
     references = compare_runs().groupby("name")["test_accuracy"].mean()
-    fig, ax = plt.subplots(figsize=(W, H))
+    fig, ax = plt.subplots(figsize=size(W, H))
     for model in ("gru", "cnn"):
         own = runs[runs["model"] == model].groupby("parameters")["test_accuracy"].mean()
         line(ax, own.index, own.to_numpy(), model)
@@ -355,15 +364,16 @@ def plot_sizes() -> None:
     ax.set_xscale("log")
     ax.set_xlabel("trainable parameters")
     ax.set_ylabel("test accuracy")
-    ax.legend(loc="lower right", bbox_to_anchor=(1, 0.12), handlelength=1.4)
-    ax.set_title("How small the networks can be", fontsize=SMALL + 2)
+    ax.legend(ncols=2, loc="lower left", bbox_to_anchor=(-0.04, 0.98), handlelength=1.0, columnspacing=0.8,
+              handletextpad=0.4, fontsize=SMALL)
+    ax.set_title("How small the networks can be", fontsize=SMALL + 2, pad=44)
     style(ax)
     save(fig, "sizes.png")
 
 
 def plot_loss() -> None:
     for model in ("gru", "cnn"):
-        fig, ax = plt.subplots(figsize=(W + 1.0, H + 0.8))
+        fig, ax = plt.subplots(figsize=size(W + 1.0, H + 0.8))
         plain = loss_study.load(RUNS, model)
         curve = [loss_study.mean_rates(plain, t) for t in np.linspace(0.02, 0.98, 97)]
         ax.plot([c["missed"] for c in curve], [c["fpr"] for c in curve], color=COLORS[model],
@@ -376,8 +386,9 @@ def plot_loss() -> None:
                 weighted = loss_study.mean_rates(loss_study.load(RUNS, f"{model}_fpcost{cost}"), 0.5)
                 ax.plot(weighted["missed"], weighted["fpr"], loss_study.MARKERS[cost], color=TEXT, markersize=12,
                         markerfacecolor="none", markeredgewidth=1.8)
-            ax.annotate(f"k = {cost}", (raised["missed"], raised["fpr"]), xytext={5: (-12, -30), 10: (14, 6)}.get(cost, (11, 7)),
-                        ha="right" if cost == 5 else "left", textcoords="offset points",
+            ax.annotate(f"k = {cost}", (raised["missed"], raised["fpr"]), xytext={5: (-14, -6), 10: (14, 6)}.get(cost, (11, 7)),
+                        ha="right" if cost == 5 else "left", va="center" if cost == 5 else "baseline",
+                        textcoords="offset points",
                         fontsize=SMALL, color=MUTED)
         ax.plot([], [], "o", color=COLORS[model], label="plain, threshold k/(k+1)")
         ax.plot([], [], "o", color=TEXT, markerfacecolor="none", label="weighted loss, cost k")
@@ -394,7 +405,7 @@ def plot_loss_curves() -> None:
     curves = [("train_eval_loss", "train", COLORS["gru"]), ("val_loss", "validation", COLORS["cnn"]),
               ("test_loss", "test", COLORS["xgb"])]
     for run, model in [("cnn_3blocks_16", "cnn"), ("gru_48units", "gru")]:
-        fig, ax = plt.subplots(figsize=(W, H))
+        fig, ax = plt.subplots(figsize=size(W, H))
         history = pd.read_csv(short / run / "history.csv")
         summary = json.loads((short / run / "summary.json").read_text())
         if (short / run / "first_epoch.csv").exists():
