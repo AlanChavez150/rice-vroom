@@ -223,7 +223,7 @@ def finish(ax, title, color, right):
 # ------------------------------------------------------------------------------------------- poster versions
 # One data unit is one inch of the saved figure, so the font sizes below are what the poster shows. Each network is
 # drawn on two rows (body on top, head below, joined like a wrapped line), about 9 inches wide.
-BIG, MID, LOW = 17, 15, 13
+BIG, MID, LOW = 20, 18, 16
 ROW2 = {"cnn": -3.7, "gru": -4.1}  # height of the second row
 
 
@@ -236,10 +236,10 @@ def wrap(ax, start, end_x, mid_y, end_y, color=MUTED):
 
 def poster_head(ax, x, y, fc_hidden, dropout):
     """FC fc_hidden (ReLU, dropout) -> FC 9 -> sigmoid, from (x, y), with the outputs grouped by application."""
-    arrow(ax, (x, y), (x + 1.25, y))
-    ax.text(x + 0.62, y + 0.12, f"FC, ReLU\ndropout {dropout}", ha="center", va="bottom", fontsize=LOW, color=TEXT,
+    arrow(ax, (x, y), (x + 1.6, y))
+    ax.text(x + 0.8, y + 0.12, f"FC, ReLU\ndropout {dropout}", ha="center", va="bottom", fontsize=LOW, color=TEXT,
             linespacing=1.15)
-    bx = x + 1.45
+    bx = x + 1.8
     block(ax, bx, y, 0.28, 2.0, HEAD)
     ax.text(bx, y - 1.12, str(fc_hidden), ha="center", va="top", fontsize=MID, color=TEXT, fontweight="bold")
     arrow(ax, (bx + 0.2, y), (bx + 0.9, y))
@@ -282,11 +282,11 @@ def poster_cnn(ax, model: CNN1D, dropout):
     panel_left, steps = right + 0.12, WINDOW
     for number, conv in enumerate(convs, start=1):
         steps = -(-steps // 2)
-        arrow(ax, (right + 0.1, 0), (right + 0.8, 0), color=ORANGE)
-        ax.text(right + 0.45, 0.36, f"block {number}", ha="center", va="bottom", fontsize=LOW, color=ORANGE,
+        arrow(ax, (right + 0.2, 0), (right + 0.95, 0), color=ORANGE)
+        ax.text(right + 0.6, 0.36, f"block {number}", ha="center", va="bottom", fontsize=LOW, color=ORANGE,
                 fontweight="bold")
-        end, bottom, top = sheets(ax, right + 0.9, steps, conv.out_channels, cell, ORANGE, h=0.5, dx=0.08, dy=0.12)
-        mid = (right + 0.9 + end) / 2
+        end, bottom, top = sheets(ax, right + 1.05, steps, conv.out_channels, cell, ORANGE, h=0.5, dx=0.08, dy=0.12)
+        mid = (right + 1.05 + end) / 2
         ax.text(mid, bottom - 0.12, f"{conv.out_channels} × {steps}", ha="center", va="top", fontsize=MID,
                 color=TEXT, fontweight="bold")
         last_end, right = end, max(end, mid + 0.42)
