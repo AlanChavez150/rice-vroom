@@ -4,8 +4,8 @@
 
 Shapes are for the defaults: 40 s window, radio inputs (RSRP, RSRQ, SINR, RSSI and a "was logged" flag for each,
 8 channels). Layer sizes and parameter counts are read from the models built with those defaults, not typed in.
-Writes results/figures/arch_cnn, arch_gru and arch_both, each as .png and .pdf, and poster versions of the three
-(fewer labels, large text, each network on two rows) to results/figures/poster_column/.
+Writes results/figures/arch_cnn, arch_gru and arch_both, each as .png and .pdf, and minimal poster versions
+(one row of boxes per network, large text) to results/figures/poster_column/.
 """
 
 import argparse
@@ -221,181 +221,72 @@ def finish(ax, title, color, right):
 
 
 # ------------------------------------------------------------------------------------------- poster versions
-# One data unit is one inch of the saved figure, so the font sizes below are what the poster shows. Each network is
-# drawn on two rows (body on top, head below, joined like a wrapped line), about 9 inches wide.
-BIG, MID, LOW = 20, 18, 16
-ROW2 = {"cnn": -3.7, "gru": -4.1}  # height of the second row
+# Minimal block diagrams: one row of boxes per network, sizes read from the models. One data unit is one inch.
+NAME_PT, BOX_PT, SUB_PT = 22, 21, 18
+COLUMNS = [1.35, 1.7, 1.75, 0.95, 1.65]  # widths: input, body, summary, FC, output
+GAP, BOX_H, LEFT = 0.42, 1.3, 2.05
 
 
-def wrap(ax, start, end_x, mid_y, end_y, color=MUTED):
-    """Line from the end of the first row, down, back to the left, and down to the second row."""
-    (x, y) = start
-    ax.plot([x, x + 0.25, x + 0.25, end_x, end_x], [y, y, mid_y, mid_y, end_y], color=color, linewidth=1.4,
-            solid_joinstyle="round")
-
-
-def poster_head(ax, x, y, fc_hidden, dropout):
-    """FC fc_hidden (ReLU, dropout) -> FC 9 -> sigmoid, from (x, y), with the outputs grouped by application."""
-    arrow(ax, (x, y), (x + 1.6, y))
-    ax.text(x + 0.8, y + 0.12, f"FC, ReLU\ndropout {dropout}", ha="center", va="bottom", fontsize=LOW, color=TEXT,
-            linespacing=1.15)
-    bx = x + 1.8
-    block(ax, bx, y, 0.28, 2.0, HEAD)
-    ax.text(bx, y - 1.12, str(fc_hidden), ha="center", va="top", fontsize=MID, color=TEXT, fontweight="bold")
-    arrow(ax, (bx + 0.2, y), (bx + 0.9, y))
-    ax.text(bx + 0.55, y + 0.12, "FC", ha="center", va="bottom", fontsize=LOW, color=TEXT)
-    cx, gap, r = bx + 1.15, 0.27, 0.1
-    for g, name in enumerate(["streaming", "video call", "remote piloting"]):
-        ys = [y + 1.2 - (3 * g + i) * gap - g * 0.12 for i in range(3)]
-        for yy in ys:
-            ax.add_patch(plt.Circle((cx, yy), r, facecolor="white", edgecolor=HEAD, linewidth=1.8))
-        ax.text(cx + 0.25, ys[1], name, va="center", fontsize=MID, color=TEXT)
-    ax.text(cx - 0.15, y + 1.45, "9 outputs: P(supported) in the\nnext 20 s, at 720p, 1080p, 4K",
-            ha="left", va="bottom", fontsize=LOW, color=MUTED, linespacing=1.2)
-
-
-def poster_cnn(ax, model: CNN1D, dropout):
-    convs = [m for m in model.features if isinstance(m, torch.nn.Conv1d)]
-    kernel = convs[0].kernel_size[0]
-    cell, row = 0.05, 0.16
-    x0, y_top = 1.05, CHANNELS * row / 2
-    ax.add_patch(Rectangle((x0, -y_top), WINDOW * cell, 2 * y_top, facecolor="#efefef", edgecolor=MUTED, linewidth=1.5))
-    for k in range(1, WINDOW):
-        ax.plot([x0 + k * cell] * 2, [-y_top, y_top], color="white", linewidth=0.6)
-    for r in range(1, CHANNELS):
-        ax.plot([x0, x0 + WINDOW * cell], [y_top - r * row] * 2, color=MUTED if r == 4 else "white",
-                linewidth=1.0 if r == 4 else 0.6)
-    ax.add_patch(Rectangle((x0, -y_top), WINDOW * cell, 2 * y_top, facecolor="none", edgecolor=MUTED, linewidth=1.5,
-                           zorder=3))
-    ax.text(x0 - 0.1, y_top / 2, "radio", ha="right", va="center", fontsize=LOW, color=TEXT)
-    ax.text(x0 - 0.1, -y_top / 2, "logged?", ha="right", va="center", fontsize=LOW, color=MUTED)
-    k0 = 30
-    ax.add_patch(Rectangle((x0 + k0 * cell, -y_top), kernel * cell, 2 * y_top, facecolor=ORANGE, alpha=0.35,
-                           edgecolor=ORANGE, linewidth=2))
-    ax.text(x0 + (k0 + kernel) * cell, y_top + 0.08, f"{kernel} s kernel", ha="right", va="bottom",
-            fontsize=LOW, color=ORANGE, fontweight="bold")
-    right = x0 + WINDOW * cell
-    ax.text((x0 + right) / 2, -y_top - 0.12, f"{CHANNELS} × {WINDOW}", ha="center", va="top", fontsize=MID,
-            color=TEXT, fontweight="bold")
-    ax.text((x0 + right) / 2, -y_top - 0.45, "inputs × seconds", ha="center", va="top", fontsize=LOW, color=MUTED)
-
-    panel_left, steps = right + 0.12, WINDOW
-    for number, conv in enumerate(convs, start=1):
-        steps = -(-steps // 2)
-        arrow(ax, (right + 0.2, 0), (right + 0.95, 0), color=ORANGE)
-        ax.text(right + 0.6, 0.36, f"block {number}", ha="center", va="bottom", fontsize=LOW, color=ORANGE,
+def minimal_row(ax, y, name, params, color, fill, boxes):
+    """One network: its name on the left, then the boxes joined by arrows, centred on height y."""
+    ax.text(0.05, y + 0.12, name, ha="left", va="bottom", fontsize=NAME_PT, color=color, fontweight="bold")
+    ax.text(0.05, y + 0.05, f"{params:,}\nparameters", ha="left", va="top", fontsize=SUB_PT, color=MUTED,
+            linespacing=1.1)
+    x = LEFT
+    for k, ((title, sub), width) in enumerate(zip(boxes, COLUMNS)):
+        shared = k in (0, 3, 4)  # input and head have the same shape in both networks
+        ax.add_patch(FancyBboxPatch((x, y - BOX_H / 2), width, BOX_H, boxstyle="round,pad=0,rounding_size=0.12",
+                                    facecolor="#f4f4f4" if shared else fill, edgecolor=MUTED if shared else color,
+                                    linewidth=2))
+        ax.text(x + width / 2, y + 0.2, title, ha="center", va="center", fontsize=BOX_PT, color=TEXT,
                 fontweight="bold")
-        end, bottom, top = sheets(ax, right + 1.05, steps, conv.out_channels, cell, ORANGE, h=0.5, dx=0.08, dy=0.12)
-        mid = (right + 1.05 + end) / 2
-        ax.text(mid, bottom - 0.12, f"{conv.out_channels} × {steps}", ha="center", va="top", fontsize=MID,
-                color=TEXT, fontweight="bold")
-        last_end, right = end, max(end, mid + 0.42)
-    ax.add_patch(FancyBboxPatch((panel_left, -1.2), right - panel_left + 0.12, 2.3,
-                                boxstyle="round,pad=0,rounding_size=0.12", facecolor="#fff4ee", edgecolor=ORANGE,
-                                linewidth=1.2, linestyle=(0, (4, 2)), zorder=0))
-    ax.text((panel_left + right + 0.12) / 2, 1.18, f"each block: Conv1d ({kernel} s) → BatchNorm → ReLU → MaxPool ÷2",
-            ha="center", va="bottom", fontsize=LOW, color=TEXT)
-    ax.text(right + 0.04, -1.12, "filters × seconds", ha="right", va="bottom", fontsize=LOW, color=MUTED)
+        ax.text(x + width / 2, y - 0.08, sub, ha="center", va="top", fontsize=SUB_PT, color=TEXT, linespacing=1.05)
+        if k:
+            ax.add_patch(FancyArrowPatch((x - GAP + 0.04, y), (x - 0.04, y), arrowstyle="-|>", mutation_scale=20,
+                                         color=MUTED, linewidth=2, shrinkA=0, shrinkB=0))
+        x += width + GAP
+    return x - GAP
 
-    # Second row: pooling over time, then the head.
-    n = convs[-1].out_channels
-    row2 = ROW2["cnn"]
-    wrap(ax, (last_end + 0.05, 0), 0.5, -1.5, row2)
-    vx, vh = 2.6, 2.1
-    arrow(ax, (0.5, row2), (vx - 0.2, row2))
-    ax.text((0.5 + vx) / 2 - 0.1, row2 + 0.12, "per filter:\nmean, max,\nlast step", ha="center", va="bottom",
-            fontsize=LOW, color=TEXT, linespacing=1.15)
-    for i in range(3):
-        y0 = row2 + vh / 2 - (i + 1) * vh / 3
-        ax.add_patch(Rectangle((vx - 0.14, y0 + 0.03), 0.28, vh / 3 - 0.06, facecolor="#fde3d4", edgecolor=ORANGE,
-                               linewidth=1.5))
-    ax.text(vx, row2 - vh / 2 - 0.1, str(3 * n), ha="center", va="top", fontsize=MID, color=TEXT, fontweight="bold")
+
+def cnn_boxes(model: CNN1D):
+    convs = [m for m in model.features if isinstance(m, torch.nn.Conv1d)]
     fc = model.head[0]
-    assert fc.in_features == 3 * n
-    poster_head(ax, vx + 0.25, row2, fc.out_features, dropout)
-    return right + 0.35
+    assert fc.in_features == 3 * convs[-1].out_channels
+    return [("Input", f"{CHANNELS} × {WINDOW} s"),
+            (f"Conv × {len(convs)}", ", ".join(str(c.out_channels) for c in convs) + "\nfilters"),
+            ("Pool", f"mean, max,\nlast → {fc.in_features}"),
+            ("FC", str(fc.out_features)),
+            ("Sigmoid", f"{model.head[-1].out_features} outputs")]
 
 
-def poster_gru(ax, model: GRUNet, dropout):
-    hidden, layers = model.gru.hidden_size, model.gru.num_layers
-    assert layers == 2
-    xs, steps = [1.75, 3.25, 5.55], ["1", "2", str(WINDOW)]
-    rows = {"input": -1.05, 1: -0.05, 2: 0.95}
-    cw, ch = 0.95, 0.52
-    for key, text in ((2, "layer 2"), (1, "layer 1"), ("input", "input")):
-        ax.text(0.95, rows[key], text, ha="right", va="center", fontsize=MID, color=TEXT)
-    for x, step in zip(xs, steps):
-        block(ax, x, rows["input"], 0.16, 0.5, MUTED, alpha=0.12)
-        ax.text(x, rows["input"] - 0.33, f"t = {step} s", ha="center", va="top", fontsize=LOW, color=MUTED)
-        for layer in (1, 2):
-            ax.add_patch(FancyBboxPatch((x - cw / 2, rows[layer] - ch / 2), cw, ch,
-                                        boxstyle="round,pad=0,rounding_size=0.08", facecolor="#e9f2fc",
-                                        edgecolor=BLUE, linewidth=1.6))
-            ax.text(x, rows[layer], "GRU", ha="center", va="center", fontsize=MID, color=TEXT)
-        arrow(ax, (x, rows["input"] + 0.27), (x, rows[1] - ch / 2 - 0.02))
-        arrow(ax, (x, rows[1] + ch / 2 + 0.02), (x, rows[2] - ch / 2 - 0.02))
-    ax.text(xs[0] + 0.1, (rows["input"] + rows[1]) / 2 - 0.12, str(CHANNELS), ha="left", va="center",
-            fontsize=LOW, color=MUTED)
-    for layer in (1, 2):
-        y = rows[layer]
-        arrow(ax, (xs[0] + cw / 2 + 0.02, y), (xs[1] - cw / 2 - 0.02, y))
-        ax.text((xs[0] + xs[1]) / 2, y + 0.06, str(hidden), ha="center", va="bottom", fontsize=LOW, color=TEXT)
-        gap_l, gap_r = xs[1] + cw / 2, xs[2] - cw / 2
-        arrow(ax, (gap_l + 0.02, y), (gap_l + 0.3, y))
-        ax.text((gap_l + gap_r) / 2, y, "· · ·", ha="center", va="center", fontsize=MID, color=MUTED)
-        arrow(ax, (gap_r - 0.3, y), (gap_r - 0.02, y))
-    ax.text((xs[0] + xs[2]) / 2, rows[2] + 0.42, f"hidden state ({hidden} values) carried through all {WINDOW} s",
-            ha="center", va="bottom", fontsize=LOW, color=TEXT)
-    ax.text(xs[0] - 0.1, (rows[1] + rows[2]) / 2, f"dropout\n{dropout}", ha="right", va="center", fontsize=LOW,
-            color=MUTED, linespacing=1.1)
-
-    vx = xs[2] + 1.45
-    ax.add_patch(FancyArrowPatch((xs[2] + cw / 2 + 0.02, rows[2]), (vx - 0.18, 0.45), arrowstyle="-|>",
-                                 mutation_scale=14, color=MUTED, linewidth=1.4, connectionstyle="arc3,rad=-0.3"))
-    ax.text(xs[2] + cw / 2 + 0.2, rows[2] + 0.12, "last step", ha="left", va="bottom", fontsize=LOW, color=TEXT)
-    block(ax, vx, 0, 0.28, 1.5, BLUE)
-    ax.text(vx + 0.22, -0.5, str(hidden), ha="left", va="center", fontsize=MID, color=TEXT, fontweight="bold")
+def gru_boxes(model: GRUNet):
     fc = model.head[0]
-    assert fc.in_features == hidden
-
-    # Second row: the head.
-    wrap(ax, (vx + 0.14, 0), 0.5, -1.95, ROW2["gru"])
-    poster_head(ax, 0.5, ROW2["gru"], fc.out_features, dropout)
-    return vx + 0.75
+    assert fc.in_features == model.gru.hidden_size
+    return [("Input", f"{CHANNELS} × {WINDOW} s"),
+            (f"GRU × {model.gru.num_layers}", f"{model.gru.hidden_size} units\neach"),
+            ("Last step", str(model.gru.hidden_size)),
+            ("FC", str(fc.out_features)),
+            ("Sigmoid", f"{model.head[-1].out_features} outputs")]
 
 
 def poster(output: Path, cnn: CNN1D, gru: GRUNet, titles: dict) -> None:
-    """Each network in its own figure, and both stacked; one data unit is one inch."""
-    top = 2.3
-    drawn = []
-    for name, draw, model, color in [("gru", poster_gru, gru, BLUE), ("cnn", poster_cnn, cnn, ORANGE)]:
-        fig = plt.figure()
+    rows = {"cnn": ("1D CNN", count_parameters(cnn), ORANGE, "#fde9dd", cnn_boxes(cnn)),
+            "gru": ("GRU", count_parameters(gru), BLUE, "#e3eefb", gru_boxes(gru))}
+    width = LEFT + sum(COLUMNS) + GAP * (len(COLUMNS) - 1) + 0.05
+    note = "9 outputs: P(supported) in the next 20 s for streaming, video call and remote piloting at 720p, 1080p, 4K"
+    for names, file in ((["cnn"], "arch_cnn"), (["gru"], "arch_gru"), (["cnn", "gru"], "arch_both")):
+        height = 0.3 + len(names) * (BOX_H + 0.4) + 0.45
+        fig = plt.figure(figsize=(width, height))
         ax = fig.add_axes((0, 0, 1, 1))
-        right, bottom = max(draw(ax, model, TUNED[name]["dropout"]), 7.8), ROW2[name] - 1.55
-        ax.text(0.05, top - 0.05, titles[name], ha="left", va="top", fontsize=BIG + 3, color=color, fontweight="bold")
-        ax.set_xlim(0, right)
-        ax.set_ylim(bottom, top)
-        ax.axis("off")
-        fig.set_size_inches(right, top - bottom)
-        drawn.append((name, draw, model, color, right))
-        for ext in ("png", "pdf"):
-            fig.savefig(output / f"arch_{name}.{ext}", dpi=300, facecolor="white", bbox_inches="tight", pad_inches=0.1)
-        plt.close(fig)
-    width, gap = max(d[-1] for d in drawn), 0.3
-    heights = [top - ROW2[d[0]] + 1.55 for d in drawn]
-    total = sum(heights) + gap
-    fig = plt.figure(figsize=(width, total))
-    for i, (name, draw, model, color, right) in enumerate(drawn):
-        bottom, below = ROW2[name] - 1.55, sum(heights[i + 1:]) + (gap if i == 0 else 0)
-        ax = fig.add_axes((0, below / total, 1, heights[i] / total))
-        draw(ax, model, TUNED[name]["dropout"])
-        ax.text(0.05, top - 0.05, titles[name], ha="left", va="top", fontsize=BIG + 3, color=color, fontweight="bold")
+        for i, name in enumerate(names):
+            minimal_row(ax, height - 0.3 - BOX_H / 2 - i * (BOX_H + 0.4), *rows[name])
+        ax.text(0.05, 0.12, note, ha="left", va="bottom", fontsize=SUB_PT - 4, color=MUTED)
         ax.set_xlim(0, width)
-        ax.set_ylim(bottom, top)
+        ax.set_ylim(0, height)
         ax.axis("off")
-    for ext in ("png", "pdf"):
-        fig.savefig(output / f"arch_both.{ext}", dpi=300, facecolor="white", bbox_inches="tight", pad_inches=0.1)
-    plt.close(fig)
+        for ext in ("png", "pdf"):
+            fig.savefig(output / f"{file}.{ext}", dpi=300, facecolor="white", bbox_inches="tight", pad_inches=0.08)
+        plt.close(fig)
     print(f"wrote arch_cnn, arch_gru and arch_both (.png, .pdf) to {output}")
 
 

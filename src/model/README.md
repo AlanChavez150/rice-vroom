@@ -38,8 +38,8 @@ Trained models, logs and plots go to `runs/`, which git ignores. Run any script 
 | `loss_study.py` | cost-weighted loss against a raised threshold (`loss.md`, `loss.png`) |
 | `plot_throughput.py` | downlink throughput of each dataset, per second and per drive (`throughput.png`) |
 | `bootstrap.py` | 95% interval for the difference between two models, resampling test drives |
-| `plot_networks.py` | diagrams of the two networks (`arch_gru`, `arch_cnn`, `arch_both`, as .png and .pdf): detailed in `results/figures/`, and for the poster in `results/figures/poster_column/` (large text, each network on two rows, about 9 in wide) |
-| `poster.py` | poster versions of the figures in `results/figures/poster_column/`: one panel per figure, each one poster column wide (about 6.4 in) with large text, one value per model, and `models.png`, one accuracy bar per model; the README shows these |
+| `plot_networks.py` | diagrams of the two networks (`arch_gru`, `arch_cnn`, `arch_both`, as .png and .pdf): detailed in `results/figures/`, and as minimal block diagrams for the poster in `results/figures/poster_column/` |
+| `poster.py` | poster versions of the figures in `results/figures/poster_column/`: one panel per figure, each small (about 5.6 in wide) so the text is large on the poster, one value per model, and `models.png`, one accuracy bar per model; the README shows these |
 
 ## How the data is used
 
@@ -80,9 +80,9 @@ The two networks have about the same number of parameters on purpose, so that th
 
 **The GRU** (`GRUNet`, 26 k parameters) reads the same 40 × 8 window one second at a time. Two stacked GRU layers of 48 units carry a hidden state from second to second, with dropout 0.5 between them. The second layer's state after the last second is passed to the same head as the CNN's: Linear(48→64) → ReLU → Dropout(0.5) → Linear(64→9). A GRU layer has 3 gates, each with input and hidden weights and two biases: layer 1 has 3 × 48 × (8 + 48) + 2 × 3 × 48 = 8,352 parameters, layer 2 3 × 48 × (48 + 48) + 288 = 14,112, the head 3,721; 26,185 in all.
 
-<p><img src="../../results/figures/poster_column/arch_gru.png" alt="The GRU, with the shape after every layer" width="49%"> <img src="../../results/figures/poster_column/arch_cnn.png" alt="The 1D CNN, with the shape after every layer" width="49%"></p>
+![The 1D CNN and the GRU as block diagrams](../../results/figures/poster_column/arch_both.png)
 
-`plot_networks.py` draws this from the models themselves: the layer sizes, shapes and parameter counts are read from `GRUNet` and `CNN1D` built with the defaults. The number of sheets in each CNN feature map is only a picture; the size is printed under it. These are the poster versions; `results/figures/arch_both.png` also shows each block's layers separately, the input rows and the training noise.
+`plot_networks.py` draws this from the models themselves: the layer sizes, shapes and parameter counts are read from `GRUNet` and `CNN1D` built with the defaults. Grey boxes have the same shape in both networks. This is the minimal poster version; `results/figures/arch_both.png` draws every layer with its output shape, the input rows and the training noise.
 
 The other defaults of `train.py` come from a random search over 16 settings per network, chosen by validation loss (`experiments.py tune`; the ones that differ per model are in `TUNED` in `train.py`), and were checked one at a time afterwards (see "Hyperparameters"). The main options:
 

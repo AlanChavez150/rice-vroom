@@ -103,7 +103,7 @@ def table(name: str) -> pd.DataFrame:
 # --------------------------------------------------------------------------------------------------- figures
 
 
-W, H = 6.4, 4.6  # every figure is one poster column wide
+W, H = 5.6, 4.0  # every figure is one poster column wide; small, so the text is large on the poster
 
 
 def plot_models() -> None:
@@ -112,6 +112,7 @@ def plot_models() -> None:
 
 
 def models_bars() -> None:
+    W, H = 6.4, 4.6  # the size it was approved at
     bars = [("persist", "persist", "Naive"), ("logreg", "logreg", "Logistic\nregression"),
             ("xgb_radio+dl", "xgb", "XGBoost"), ("cnn_radio+dl", "cnn", "1D CNN"), ("gru_radio+dl", "gru", "GRU")]
     floor = 0.80
@@ -153,7 +154,7 @@ def plot_accuracy_by_label() -> None:
     ax.tick_params(axis="x", length=0)
     for i, app in enumerate(["Streaming", "Video call", "Remote piloting"]):
         ax.annotate(app, (3 * i + 1, 0), xycoords=("data", "axes fraction"), xytext=(0, -62),
-                    textcoords="offset points", ha="center", va="top", fontweight="bold", color=TEXT)
+                    textcoords="offset points", ha="center", va="top", fontweight="bold", color=TEXT, fontsize=SMALL + 1)
         if i:
             ax.axvline(3 * i - 0.5, color="#c2c2c2", linewidth=1)
     ax.set_xlim(-0.55, len(LABELS) - 0.45)
@@ -176,7 +177,7 @@ def plot_inputs() -> None:
                 "radio-RSSI": "no\nRSSI", "dl": "past\nDL", "radio+dl": "radio\n+ DL"}
     references = compare_runs().groupby("name")["test_accuracy"].mean()
     floor, width = 0.82, 0.4
-    fig, ax = plt.subplots(figsize=(W + 0.6, W + 0.6))
+    fig, ax = plt.subplots(figsize=(W + 1.4, W + 1.0))
     x = np.arange(len(settings))
     for offset, model in ((-width / 2, "gru"), (width / 2, "cnn")):
         values = runs[runs["model"] == model].groupby("inputs")["test_accuracy"].mean().reindex(list(settings))
@@ -276,7 +277,7 @@ def plot_throughput() -> None:
     style(ax, "both")
     save(fig, "throughput_per_second.png")
 
-    fig, ax = plt.subplots(figsize=(W + 1.0, H + 0.4))
+    fig, ax = plt.subplots(figsize=(W + 1.8, H + 0.4))
     rng = np.random.default_rng(0)
     ticks = []
     for i, name in enumerate(tput.DATASETS):
@@ -401,8 +402,8 @@ def plot_loss_curves() -> None:
             points = history[["epoch", column]].dropna()
             ax.plot(points["epoch"], points[column], color=color, linewidth=2, label=label)
         ax.axvline(summary["best_epoch"], color=MUTED, linewidth=1.2, linestyle=":")
-        ax.annotate(f"saved\n(epoch {summary['best_epoch']})", (summary["best_epoch"], 0.42),
-                    xycoords=("data", "axes fraction"), xytext=(-6, 0), textcoords="offset points", ha="right",
+        ax.annotate(f"saved\n(epoch {summary['best_epoch']})", (summary["best_epoch"], 0.36),
+                    xycoords=("data", "axes fraction"), xytext=(6, 0), textcoords="offset points", ha="left",
                     va="center", fontsize=SMALL, color=MUTED)
         ax.set_title(f"{NAMES[model]}: learning curves")
         ax.set_xlabel("epoch (20,000 windows each)")
